@@ -35,11 +35,37 @@ jobs:
       - name: Run unit tests
         run: flutter test
 
-      - name: Build release APK
-        run: flutter build apk --release
+      - name: Generate release keystore
+        run: |
+          keytool -genkeypair -v \
+            -keystore android/app/release.keystore \
+            -storepass reelssub2026 \
+            -keypass reelssub2026 \
+            -alias reelssub \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -dname "CN=ReelsSub, OU=Mobile, O=ReelsSub, L=Cairo, ST=Cairo, C=EG"
 
-      - name: Upload APK artifact
+      - name: Build release APKs (split per ABI)
+        run: flutter build apk --release --split-per-abi
+
+      - name: Verify APK signature and size
+        run: |
+          ls -lh build/app/outputs/flutter-apk/
+          SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          APKSIGNER=$(find "$SDK_DIR/build-tools" -name apksigner | sort -V | tail -n 1)
+          echo "Using apksigner: $APKSIGNER"
+          "$APKSIGNER" verify --verbose --print-certs build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+
+      - name: Upload arm64-v8a APK artifact
         uses: actions/upload-artifact@v7
         with:
-          name: ReelsSub-APK
-          path: build/app/outputs/flutter-apk/app-release.apk
+          name: ReelsSub-arm64-v8a-APK
+          path: build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+
+      - name: Upload armeabi-v7a APK artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: ReelsSub-armeabi-v7a-APK
+          path: build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk
