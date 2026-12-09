@@ -59,10 +59,8 @@ async function main() {
   const ffmpeg = spawn('ffmpeg', [
     '-y',
     '-f',
-    'image2pipe',
-    '-vcodec',
-    'mjpeg',
-    '-r',
+    'jpeg_pipe',
+    '-framerate',
     String(fps),
     '-i',
     '-',
