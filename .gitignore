@@ -36,3 +36,8 @@ android/captures/
 android/key.properties
 *.jks
 *.keystore
+
+# Promo video build artifacts
+promo_video/node_modules/
+promo_video/out/
+promo_video/.venv/

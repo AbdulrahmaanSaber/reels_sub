@@ -1,0 +1,10 @@
+{
+  "name": "reelssub-promo-video",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "msedge-tts": "^2.1.1",
+    "puppeteer-core": "^26.1.0"
+  }
+}
