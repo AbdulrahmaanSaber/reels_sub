@@ -41,3 +41,4 @@ android/key.properties
 promo_video/node_modules/
 promo_video/out/
 promo_video/.venv/
+promo_video/.env

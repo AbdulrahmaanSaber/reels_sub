@@ -4,6 +4,7 @@ import json
 import math
 import os
 import subprocess
+import urllib.error
 import urllib.parse
 import urllib.request
 import wave
@@ -12,43 +13,59 @@ from pathlib import Path
 import edge_tts
 import numpy as np
 
-OUT_DIR = Path(__file__).resolve().parent / "out"
+BASE_DIR = Path(__file__).resolve().parent
+OUT_DIR = BASE_DIR / "out"
 VO_DIR = OUT_DIR / "vo"
 SFX_DIR = OUT_DIR / "sfx"
+
+
+def load_local_env():
+    env_path = BASE_DIR / ".env"
+    if not env_path.exists():
+        return
+    for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+
+
+load_local_env()
 
 SCENES = [
     {
         "id": "scene1",
         "title": "Hook",
-        "text": "بتعمل ريلز بالمصري وكل برامج الترجمة بتطلع الكلام غلط؟ جرب ريلز صَب!",
+        "text": "بتعمل ريلز بالمصري، وكل برامج الترجمة بتبوّظ الكلام وتطلّعه غلط؟ جَرّب ريلز صَب!",
         "leadIn": 0.25,
         "tailPad": 0.35,
     },
     {
         "id": "scene2",
         "title": "API Keys Setup",
-        "text": "الخطوة الأولى ومش بتعملها غير مرة واحدة: ادخل على جروك كونسول وهات الـ API Key المجاني، ومن جوجل إيه آي ستوديو هات مفتاح التصحيح، وحطهم في إعدادات التطبيق واضغط Save.",
+        "text": "الخطوة الأولى ومش بتعملها غير مرة واحدة: ادخل على جروك كونسول وهات المفتاح المجاني، ومن جوجل إيه آي ستوديو هات مفتاح التصحيح، وحطّهم في إعدادات التطبيق ودوس حفظ.",
         "leadIn": 0.25,
         "tailPad": 0.40,
     },
     {
         "id": "scene3",
         "title": "Pick Video",
-        "text": "الخطوة التانية: اضغط Pick Video، واختار الفيديو بتاعك من الجاليري.",
+        "text": "الخطوة التانية: دوس بيك فيديو، واختار الريل بتاعك من الجاليري في ثانية.",
         "leadIn": 0.25,
         "tailPad": 0.35,
     },
     {
         "id": "scene4",
         "title": "Transcribe & Polish",
-        "text": "اضغط Transcribe.. التطبيق بيفرّغ الصوت بدقة الكلمة، ويصلّح العامية والأرقام والأسعار تلقائياً من غير ما التوقيت يتحرك ملّي!",
+        "text": "دوس ترانسكرايب.. التطبيق بيفرّغ كلامك بالثانية، وبيصلّح العامية والأرقام والأسعار لوحده من غير ما التوقيت يتحرّك ملّي!",
         "leadIn": 0.25,
         "tailPad": 0.40,
     },
     {
         "id": "scene5",
         "title": "CapCut Text & Drag",
-        "text": "في محرر النص، دوس Enter تقسم السطر في لحظة، وتقدر تسحب الترجمة فوق أو تحت بإيدك على الفيديو مباشرة.",
+        "text": "في محرّر النص، دوس إنتر تقسم السطر في لحظة، واسحب الترجمة بإيدك فوق أو تحت على الفيديو زي ما تحب.",
         "leadIn": 0.25,
         "tailPad": 0.35,
     },
@@ -62,7 +79,7 @@ SCENES = [
     {
         "id": "scene7",
         "title": "Export & Outro",
-        "text": "دوس Export.. الترجمة بتتحرق على موبايلك بجودة عالية وتتحفظ في الجاليري جاهزة للشير فوراً!",
+        "text": "في الآخر دوس إكسبورت.. الترجمة بتتحرق على موبايلك بأعلى جودة، وبتتحفظ في الجاليري جاهزة للشير فوراً!",
         "leadIn": 0.25,
         "tailPad": 1.45,
     },
@@ -145,20 +162,31 @@ def google_tts_fallback(text: str, target_mp3: Path):
             p.unlink(missing_ok=True)
 
 
-def elevenlabs_tts(text: str, target_mp3: Path, api_key: str, voice_id: str):
+def elevenlabs_tts(
+    text: str,
+    target_mp3: Path,
+    api_key: str,
+    voice_id: str,
+    model_id: str,
+):
     if not api_key.strip():
         raise ValueError("ElevenLabs API key is empty.")
     url = f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id.strip()}"
+    if model_id == "eleven_v3":
+        voice_settings = {"stability": 0.5}
+    else:
+        voice_settings = {
+            "stability": 0.45,
+            "similarity_boost": 0.78,
+            "style": 0.25,
+            "use_speaker_boost": True,
+        }
+
     payload = json.dumps(
         {
             "text": text,
-            "model_id": "eleven_multilingual_v2",
-            "voice_settings": {
-                "stability": 0.45,
-                "similarity_boost": 0.78,
-                "style": 0.30,
-                "use_speaker_boost": True,
-            },
+            "model_id": model_id,
+            "voice_settings": voice_settings,
         }
     ).encode("utf-8")
     req = urllib.request.Request(
@@ -171,8 +199,12 @@ def elevenlabs_tts(text: str, target_mp3: Path, api_key: str, voice_id: str):
             "Accept": "audio/mpeg",
         },
     )
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        target_mp3.write_bytes(resp.read())
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            target_mp3.write_bytes(resp.read())
+    except urllib.error.HTTPError as err:
+        body = err.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"HTTP {err.code}: {body}") from err
 
 
 async def synthesize_vo_clip(
@@ -181,6 +213,7 @@ async def synthesize_vo_clip(
     provider: str,
     elevenlabs_key: str,
     elevenlabs_voice_id: str,
+    elevenlabs_model: str,
     force: bool,
 ) -> str:
     if not force and target_mp3.exists() and target_mp3.stat().st_size > 5000:
@@ -188,9 +221,15 @@ async def synthesize_vo_clip(
 
     if provider == "elevenlabs":
         try:
-            elevenlabs_tts(text, target_mp3, elevenlabs_key, elevenlabs_voice_id)
+            elevenlabs_tts(
+                text=text,
+                target_mp3=target_mp3,
+                api_key=elevenlabs_key,
+                voice_id=elevenlabs_voice_id,
+                model_id=elevenlabs_model,
+            )
             if target_mp3.exists() and target_mp3.stat().st_size > 1000:
-                return f"elevenlabs ({elevenlabs_voice_id})"
+                return f"elevenlabs ({elevenlabs_voice_id} / {elevenlabs_model})"
         except Exception as exc:
             print(f"  [WARN] ElevenLabs failed ({exc}); falling back to Egyptian edge-tts")
 
@@ -385,7 +424,12 @@ def parse_args():
     )
     parser.add_argument(
         "--elevenlabs-voice-id",
-        default=os.environ.get("ELEVENLABS_VOICE_ID", "pNInz6obpgDQGcFmaJgB"),
+        default=os.environ.get("ELEVENLABS_VOICE_ID", "TX3LPaxmHKxFdv7VOQHJ"),
+    )
+    parser.add_argument(
+        "--elevenlabs-model",
+        choices=["eleven_multilingual_v2", "eleven_v3", "eleven_flash_v2_5"],
+        default=os.environ.get("ELEVENLABS_MODEL", "eleven_multilingual_v2"),
     )
     parser.add_argument("--force", action="store_true")
     return parser.parse_args()
@@ -406,6 +450,7 @@ async def main():
             provider=args.provider,
             elevenlabs_key=args.elevenlabs_key,
             elevenlabs_voice_id=args.elevenlabs_voice_id,
+            elevenlabs_model=args.elevenlabs_model,
             force=args.force,
         )
         engines_used.add(engine)
