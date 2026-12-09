@@ -43,11 +43,11 @@ class SttService {
 
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw Exception(
-          'Groq API error (${response.statusCode}): ${response.body}',
+          'Groq API error (${response.statusCode}): ${utf8.decode(response.bodyBytes, allowMalformed: true)}',
         );
       }
 
-      final tokens = parseGroqVerboseJson(response.body);
+      final tokens = parseGroqVerboseJson(utf8.decode(response.bodyBytes));
       if (tokens.isEmpty) {
         throw Exception('Groq returned no recognizable speech words.');
       }

@@ -104,7 +104,7 @@ Rules:
         );
       }
 
-      final envelope = jsonDecode(response.body);
+      final envelope = jsonDecode(utf8.decode(response.bodyBytes));
       final candidateText = _extractCandidateText(envelope);
       if (candidateText == null || candidateText.trim().isEmpty) {
         return GeminiProofreadResult(

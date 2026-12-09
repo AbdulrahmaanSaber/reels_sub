@@ -41,7 +41,11 @@ void main() {
           },
         ],
       };
-      return http.Response(jsonEncode(geminiPayload), 200);
+      return http.Response.bytes(
+        utf8.encode(jsonEncode(geminiPayload)),
+        200,
+        headers: const {'content-type': 'application/json; charset=utf-8'},
+      );
     });
 
     final service = GeminiProofreadService();
@@ -83,7 +87,11 @@ void main() {
           },
         ],
       };
-      return http.Response(jsonEncode(badPayload), 200);
+      return http.Response.bytes(
+        utf8.encode(jsonEncode(badPayload)),
+        200,
+        headers: const {'content-type': 'application/json; charset=utf-8'},
+      );
     });
 
     final service = GeminiProofreadService();
@@ -94,7 +102,7 @@ void main() {
     );
 
     expect(result.applied, isFalse);
-    expect(result.fallbackReason, isNotNull);
+    expect(result.fallbackReason, contains('mismatch'));
     expect(result.tokens, equals(rawTokens));
   });
 
