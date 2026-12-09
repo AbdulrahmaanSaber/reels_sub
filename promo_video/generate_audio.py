@@ -37,49 +37,49 @@ SCENES = [
     {
         "id": "scene1",
         "title": "Hook",
-        "text": "بتعمل ريلز بالمصري، وكل برامج الترجمة بتبوّظ الكلام وتطلّعه غلط؟ جَرّب ريلز صَب!",
+        "text": "بِتِعْمِل رِيلْز بِالمَصْرِي، وَكُلّ بَرَامِج التَّرْجَمَة بِتْبَوَّظ الكَلَام وَتِطَلَّعُه غَلَط؟ جَرَّب رِيلْز صَبّ!",
         "leadIn": 0.25,
         "tailPad": 0.35,
     },
     {
         "id": "scene2",
         "title": "API Keys Setup",
-        "text": "الخطوة الأولى ومش بتعملها غير مرة واحدة: ادخل على جروك كونسول وهات المفتاح المجاني، ومن جوجل إيه آي ستوديو هات مفتاح التصحيح، وحطّهم في إعدادات التطبيق ودوس حفظ.",
+        "text": "الخَطْوَة الأُولَى، وَمِش بِتِعْمِلْهَا غِير مَرَّة وَاحْدَة بَسّ: اُدْخُل عَلَى جْرُوك كُونْسُول وَهَات المِفْتَاح المَجَّانِي، وَمِن جُوجِل إِيه آي سْتُودْيُو هَات مِفْتَاح التَّصْحِيح، وَحُطُّهُم فِي إِعْدَادَات التَّطْبِيق وَدُوس حِفْظ.",
         "leadIn": 0.25,
         "tailPad": 0.40,
     },
     {
         "id": "scene3",
         "title": "Pick Video",
-        "text": "الخطوة التانية: دوس بيك فيديو، واختار الريل بتاعك من الجاليري في ثانية.",
+        "text": "الخَطْوَة التَّانْيَة: دُوس بيك فِيدْيُو، وَاخْتَار الرِّيل بِتَاعَك مِن الجَالِيرِي فِي ثَانْيَة.",
         "leadIn": 0.25,
         "tailPad": 0.35,
     },
     {
         "id": "scene4",
         "title": "Transcribe & Polish",
-        "text": "دوس ترانسكرايب.. التطبيق بيفرّغ كلامك بالثانية، وبيصلّح العامية والأرقام والأسعار لوحده من غير ما التوقيت يتحرّك ملّي!",
+        "text": "دُوس تْرَانْسْكْرَايْب.. التَّطْبِيق بِيفَرَّغ كَلَامَك بِالثَّانْيَة، وَبِيصَلَّح العَامِّيَّة وَالأَرْقَام وَالأَسْعَار لِوَحْدُه، مِن غِير مَا التَّوْقِيت يِتْحَرَّك مِلِّي!",
         "leadIn": 0.25,
         "tailPad": 0.40,
     },
     {
         "id": "scene5",
         "title": "CapCut Text & Drag",
-        "text": "في محرّر النص، دوس إنتر تقسم السطر في لحظة، واسحب الترجمة بإيدك فوق أو تحت على الفيديو زي ما تحب.",
+        "text": "فِي مُحَرِّر النَّصّ، دُوس إِنْتَر تِقْسِم السَّطْر فِي لَحْظَة، وَاسْحَب التَّرْجَمَة بِإِيدَك فُوق أَو تَحْت عَلَى الفِيدْيُو زَيّ مَا تْحِبّ.",
         "leadIn": 0.25,
         "tailPad": 0.35,
     },
     {
         "id": "scene6",
         "title": "Templates & Fonts",
-        "text": "اختار بين تلات ستايلات عرض، وخطوط عربية تقيلة زي كايرو وتجوال وإسكندرية، مع تلوين تلقائي للأرقام والعروض!",
+        "text": "اخْتَار بِين تَلَات سْتَايْلَات عَرْض، وَخُطُوط عَرَبِيَّة تِقِيلَة زَيّ كَايْرُو وَتَجَوَّال وَإِسْكِنْدِرِيَّة، مَع تَلْوِين تِلْقَائِي لِلأَرْقَام وَالعُرُوض!",
         "leadIn": 0.25,
         "tailPad": 0.35,
     },
     {
         "id": "scene7",
         "title": "Export & Outro",
-        "text": "في الآخر دوس إكسبورت.. الترجمة بتتحرق على موبايلك بأعلى جودة، وبتتحفظ في الجاليري جاهزة للشير فوراً!",
+        "text": "وَفِي الآخِر دُوس إِكْسْبُورْت.. التَّرْجَمَة بِتِتْحَرِق عَلَى مُوبَايْلَك بِأَعْلَى جَوْدَة، وَبِتِتْحَفِظ فِي الجَالِيرِي جَاهْزَة لِلشِّير فَوْراً!",
         "leadIn": 0.25,
         "tailPad": 1.45,
     },
@@ -216,6 +216,11 @@ async def synthesize_vo_clip(
     elevenlabs_model: str,
     force: bool,
 ) -> str:
+    if provider == "custom_vo":
+        if target_mp3.exists() and target_mp3.stat().st_size > 1000:
+            return "custom_vo (ElevenLabs Web MP3)"
+        print(f"  [WARN] Missing {target_mp3.name}; generating fallback with ar-EG-ShakirNeural")
+
     if not force and target_mp3.exists() and target_mp3.stat().st_size > 5000:
         return f"{provider} (cached)"
 
@@ -266,7 +271,6 @@ def generate_sfx_assets(total_duration: float):
     SFX_DIR.mkdir(parents=True, exist_ok=True)
     sr = 44100
 
-    # 1. Soft UI tap pop (55ms)
     dur_pop = 0.055
     t_pop = np.linspace(0, dur_pop, int(sr * dur_pop), endpoint=False)
     freq_pop = 820.0 * np.exp(-t_pop * 34.0) + 220.0
@@ -275,7 +279,6 @@ def generate_sfx_assets(total_duration: float):
     pop = 0.42 * np.sin(phase_pop) * env_pop
     write_wav(SFX_DIR / "pop.wav", pop, sr)
 
-    # 2. Soft transition whoosh (240ms)
     dur_w = 0.24
     n_w = int(sr * dur_w)
     t_w = np.linspace(0, dur_w, n_w, endpoint=False)
@@ -288,7 +291,6 @@ def generate_sfx_assets(total_duration: float):
     whoosh = (0.35 * smooth_noise + sweep) * env_w
     write_wav(SFX_DIR / "whoosh.wav", whoosh, sr)
 
-    # 3. Positive completion chime (700ms: C5 -> E5 -> G5 soft bell)
     dur_c = 0.70
     t_c = np.linspace(0, dur_c, int(sr * dur_c), endpoint=False)
     chime = np.zeros_like(t_c)
@@ -300,7 +302,6 @@ def generate_sfx_assets(total_duration: float):
         chime += 0.22 * env * (np.sin(2 * np.pi * freq * dt) + 0.25 * np.sin(4 * np.pi * freq * dt))
     write_wav(SFX_DIR / "chime.wav", chime, sr)
 
-    # 4. Warm low-volume ambient synth bed across full duration
     n_amb = int(sr * (total_duration + 0.5))
     t_a = np.linspace(0, total_duration + 0.5, n_amb, endpoint=False)
     pad = (
@@ -326,7 +327,6 @@ def mix_master_audio(timeline: dict):
     mix_labels = ["[amb]"]
     idx = 1
 
-    # Add VO clips (Scenes 1..7)
     for s in scenes:
         inputs.extend(["-i", s["voFile"]])
         delay_ms = int(round(s["voStart"] * 1000))
@@ -338,7 +338,6 @@ def mix_master_audio(timeline: dict):
         mix_labels.append(f"[{lbl}]")
         idx += 1
 
-    # Whoosh transitions at scene2..scene7 boundaries
     for s in scenes[1:]:
         inputs.extend(["-i", str(SFX_DIR / "whoosh.wav")])
         delay_ms = max(0, int(round((s["start"] - 0.08) * 1000)))
@@ -350,14 +349,13 @@ def mix_master_audio(timeline: dict):
         mix_labels.append(f"[{lbl}]")
         idx += 1
 
-    # Tap pops on interactive button moments in scenes 2..7
     tap_times = [
-        scenes[1]["start"] + scenes[1]["duration"] * 0.85,  # Save API keys tap
-        scenes[2]["start"] + scenes[2]["duration"] * 0.42,  # Pick Video tap
-        scenes[3]["start"] + scenes[3]["duration"] * 0.16,  # Transcribe tap
-        scenes[4]["start"] + scenes[4]["duration"] * 0.25,  # Enter split tap
-        scenes[5]["start"] + scenes[5]["duration"] * 0.35,  # Style switch tap
-        scenes[6]["start"] + scenes[6]["duration"] * 0.12,  # Export tap
+        scenes[1]["start"] + scenes[1]["duration"] * 0.85,
+        scenes[2]["start"] + scenes[2]["duration"] * 0.42,
+        scenes[3]["start"] + scenes[3]["duration"] * 0.16,
+        scenes[4]["start"] + scenes[4]["duration"] * 0.25,
+        scenes[5]["start"] + scenes[5]["duration"] * 0.35,
+        scenes[6]["start"] + scenes[6]["duration"] * 0.12,
     ]
     for t_tap in tap_times:
         inputs.extend(["-i", str(SFX_DIR / "pop.wav")])
@@ -370,7 +368,6 @@ def mix_master_audio(timeline: dict):
         mix_labels.append(f"[{lbl}]")
         idx += 1
 
-    # Chime when "Saved to Gallery" appears in Scene 7
     chime_time = scenes[6]["start"] + scenes[6]["duration"] * 0.56
     inputs.extend(["-i", str(SFX_DIR / "chime.wav")])
     delay_ms = max(0, int(round(chime_time * 1000)))
@@ -415,7 +412,7 @@ def parse_args():
     parser = argparse.ArgumentParser(description="Generate Egyptian Arabic VO & SFX master audio")
     parser.add_argument(
         "--provider",
-        choices=["edge_shakir", "edge_salma", "elevenlabs"],
+        choices=["edge_shakir", "edge_salma", "custom_vo", "elevenlabs"],
         default=os.environ.get("VOICE_PROVIDER", "edge_shakir"),
     )
     parser.add_argument(
@@ -424,7 +421,8 @@ def parse_args():
     )
     parser.add_argument(
         "--elevenlabs-voice-id",
-        default=os.environ.get("ELEVENLABS_VOICE_ID", "TX3LPaxmHKxFdv7VOQHJ"),
+        default=os.environ.get("ELEVENLABS_VOICE_ID", "sGrGObAE8lZI283Df4vK"),
+        help="Default: Anas (Egyptian Commercial). Note: ElevenLabs library voices require a paid plan for API, or are free via ElevenLabs Web UI + custom_vo.",
     )
     parser.add_argument(
         "--elevenlabs-model",
