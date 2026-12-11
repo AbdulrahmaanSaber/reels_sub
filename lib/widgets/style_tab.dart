@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:reels_sub/l10n/app_localizations.dart';
 import 'package:reels_sub/models/subtitle_style_config.dart';
 import 'package:reels_sub/providers/editor_provider.dart';
 import 'package:reels_sub/widgets/color_picker_dialog.dart';
@@ -8,10 +9,10 @@ class StyleTab extends ConsumerWidget {
   const StyleTab({super.key});
 
   static const List<int> _textSwatches = [
-    0xFFFF1414, // Reels Red
+    0xFFFF7A00, // Commercial Orange
     0xFFFFFFFF, // White
     0xFFFFD600, // Yellow
-    0xFF000000, // Black
+    0xFFFF1414, // Reels Red
   ];
 
   static const List<int> _outlineSwatches = [
@@ -22,110 +23,68 @@ class StyleTab extends ConsumerWidget {
   ];
 
   static const List<int> _highlightSwatches = [
-    0xFFFF0000, // Punch Red
     0xFFFFD600, // Gold Yellow
-    0xFF00E5FF, // Cyan
+    0xFFFF8C00, // Deep Orange
+    0xFFFF0000, // Punch Red
     0xFF00E676, // Lime Green
   ];
 
   static const List<int> _boxSwatches = [
-    0xCC000000, // Classic Black 80%
-    0xE6141428, // Deep Navy 90%
-    0xCCB00020, // Bold Crimson 80%
-    0xCCFFFFFF, // Frosted White 80%
+    0xCC000000,
+    0xE6141428,
+    0xCCB00020,
+    0xCCFFFFFF,
   ];
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
     final style = ref.watch(editorProvider.select((s) => s.style));
     final notifier = ref.read(editorProvider.notifier);
 
     return ListView(
       padding: const EdgeInsets.all(14),
       children: [
-        const Text(
-          'Quick Presets',
-          style: TextStyle(fontSize: 13, color: Colors.white70),
+        Text(
+          l10n.arabicFont,
+          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
         ),
         const SizedBox(height: 8),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: SubtitleStylePreset.values.map((preset) {
-              final isActive = style.textColorArgb == preset.textColorArgb &&
-                  style.outlineColorArgb == preset.outlineColorArgb &&
-                  style.font == preset.font &&
-                  style.templateType == preset.templateType;
-              return Padding(
-                padding: const EdgeInsets.only(right: 8),
-                child: ActionChip(
-                  avatar: CircleAvatar(
-                    backgroundColor: Color(preset.highlightColorArgb),
-                    radius: 7,
-                  ),
-                  backgroundColor: isActive
-                      ? const Color(0xFF2D254D)
-                      : const Color(0xFF1A1A24),
-                  side: BorderSide(
-                    color:
-                        isActive ? const Color(0xFF7C5CFF) : Colors.white12,
-                  ),
-                  label: Text(
-                    preset.label,
-                    style: const TextStyle(fontSize: 12),
-                  ),
-                  onPressed: () =>
-                      notifier.updateStyle(style.applyPreset(preset)),
-                ),
-              );
-            }).toList(),
-          ),
-        ),
-        const SizedBox(height: 14),
-        const Text(
-          'Arabic Bold Font',
-          style: TextStyle(fontSize: 13, color: Colors.white70),
-        ),
-        const SizedBox(height: 8),
-        Row(
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
           children: SubtitleFont.values.map((font) {
             final selected = style.font == font;
-            return Expanded(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-                child: ChoiceChip(
-                  label: SizedBox(
-                    width: double.infinity,
-                    child: Text(
-                      font.displayName,
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontFamily: font.fontFamily,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                  selected: selected,
-                  onSelected: (_) => notifier.updateStyle(
-                    style.copyWith(font: font),
-                  ),
+            return ChoiceChip(
+              label: Text(
+                font.displayName,
+                style: TextStyle(
+                  fontFamily: font.fontFamily,
+                  fontWeight: FontWeight.w700,
                 ),
+              ),
+              selected: selected,
+              onSelected: (_) => notifier.updateStyle(
+                style.copyWith(font: font),
               ),
             );
           }).toList(),
         ),
         const SizedBox(height: 14),
         _SliderRow(
-          label: 'Font Size',
+          label: l10n.fontSize,
           valueLabel: '${style.fontSize.round()}',
           min: 36,
           max: 120,
           value: style.fontSize,
-          onChanged: (v) => notifier.updateStyle(style.copyWith(fontSize: v)),
+          onChanged: (v) => notifier.updateStyle(
+            style.copyWith(fontSize: v),
+            recordHistory: false,
+          ),
         ),
         const SizedBox(height: 8),
         _ColorSwatchRow(
-          label: 'Text Color',
+          label: l10n.textColor,
           colors: _textSwatches,
           selectedArgb: style.textColorArgb,
           onSelect: (argb) =>
@@ -133,7 +92,7 @@ class StyleTab extends ConsumerWidget {
           onOpenPalette: () async {
             final picked = await showColorPickerDialog(
               context,
-              title: 'Pick Text Color',
+              title: l10n.textColor,
               initialArgb: style.textColorArgb,
             );
             if (picked != null) {
@@ -143,7 +102,7 @@ class StyleTab extends ConsumerWidget {
         ),
         const SizedBox(height: 12),
         _ColorSwatchRow(
-          label: 'Outline Color',
+          label: l10n.outlineColor,
           colors: _outlineSwatches,
           selectedArgb: style.outlineColorArgb,
           onSelect: (argb) =>
@@ -151,7 +110,7 @@ class StyleTab extends ConsumerWidget {
           onOpenPalette: () async {
             final picked = await showColorPickerDialog(
               context,
-              title: 'Pick Outline Color',
+              title: l10n.outlineColor,
               initialArgb: style.outlineColorArgb,
             );
             if (picked != null) {
@@ -162,7 +121,7 @@ class StyleTab extends ConsumerWidget {
         if (style.templateType == TemplateType.boxHighlight) ...[
           const SizedBox(height: 12),
           _ColorSwatchRow(
-            label: 'Box Background Color',
+            label: l10n.boxColor,
             colors: _boxSwatches,
             selectedArgb: style.boxColorArgb,
             onSelect: (argb) =>
@@ -170,7 +129,7 @@ class StyleTab extends ConsumerWidget {
             onOpenPalette: () async {
               final picked = await showColorPickerDialog(
                 context,
-                title: 'Pick Box Background Color',
+                title: l10n.boxColor,
                 initialArgb: style.boxColorArgb,
                 showAlpha: true,
               );
@@ -184,17 +143,44 @@ class StyleTab extends ConsumerWidget {
         _SliderRow(
           label: style.templateType == TemplateType.boxHighlight
               ? 'Box Padding'
-              : 'Outline Thickness',
+              : l10n.outlineThickness,
           valueLabel: style.outlineThickness.toStringAsFixed(1),
           min: 0,
           max: 12,
           value: style.outlineThickness,
-          onChanged: (v) =>
-              notifier.updateStyle(style.copyWith(outlineThickness: v)),
+          onChanged: (v) => notifier.updateStyle(
+            style.copyWith(outlineThickness: v),
+            recordHistory: false,
+          ),
         ),
+        _SliderRow(
+          label: l10n.isArabic ? 'عمق الظل' : 'Shadow Depth',
+          valueLabel: style.shadowDepth.toStringAsFixed(1),
+          min: 0,
+          max: 8,
+          value: style.shadowDepth,
+          onChanged: (v) => notifier.updateStyle(
+            style.copyWith(shadowDepth: v),
+            recordHistory: false,
+          ),
+        ),
+        if (style.templateType == TemplateType.focusFade)
+          _SliderRow(
+            label: l10n.isArabic
+                ? 'شفافية الكلمات غير النشطة'
+                : 'Inactive Word Opacity',
+            valueLabel: '${(style.inactiveOpacity * 100).round()}%',
+            min: 0.15,
+            max: 0.90,
+            value: style.inactiveOpacity,
+            onChanged: (v) => notifier.updateStyle(
+              style.copyWith(inactiveOpacity: v),
+              recordHistory: false,
+            ),
+          ),
         const SizedBox(height: 8),
         _ColorSwatchRow(
-          label: 'Highlight Color (Offers & Active Word)',
+          label: l10n.highlightColor,
           colors: _highlightSwatches,
           selectedArgb: style.highlightColorArgb,
           onSelect: (argb) =>
@@ -202,13 +188,63 @@ class StyleTab extends ConsumerWidget {
           onOpenPalette: () async {
             final picked = await showColorPickerDialog(
               context,
-              title: 'Pick Highlight Color',
+              title: l10n.highlightColor,
               initialArgb: style.highlightColorArgb,
             );
             if (picked != null) {
               notifier.updateStyle(style.copyWith(highlightColorArgb: picked));
             }
           },
+        ),
+        const SizedBox(height: 12),
+        Text(
+          l10n.highlightStrength,
+          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+        ),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 6,
+          children: EmphasisLevel.values.map((lvl) {
+            return ChoiceChip(
+              label: Text(l10n.isArabic ? lvl.labelAr : lvl.labelEn),
+              selected: style.emphasisLevel == lvl,
+              onSelected: (_) => notifier.updateStyle(
+                style.copyWith(emphasisLevel: lvl),
+              ),
+            );
+          }).toList(),
+        ),
+        const SizedBox(height: 12),
+        Text(
+          l10n.numeralStyle,
+          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+        ),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 6,
+          children: NumeralStyle.values.map((ns) {
+            return ChoiceChip(
+              label: Text(l10n.isArabic ? ns.labelAr : ns.labelEn),
+              selected: style.numeralStyle == ns,
+              onSelected: (_) => notifier.updateStyle(
+                style.copyWith(numeralStyle: ns),
+              ),
+            );
+          }).toList(),
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: Text(l10n.tiltRotation, style: const TextStyle(fontSize: 13.5)),
+          subtitle: Text(
+            style.enableRotation
+                ? '±${style.rotationMaxDeg.toStringAsFixed(1)}° deterministic'
+                : '0°',
+            style: const TextStyle(fontSize: 11.5),
+          ),
+          value: style.enableRotation,
+          onChanged: (v) => notifier.updateStyle(
+            style.copyWith(enableRotation: v),
+          ),
         ),
       ],
     );
@@ -240,7 +276,7 @@ class _SliderRow extends StatelessWidget {
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text(label, style: const TextStyle(fontSize: 13, color: Colors.white70)),
+            Text(label, style: const TextStyle(fontSize: 13)),
             Text(
               valueLabel,
               style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
@@ -281,10 +317,7 @@ class _ColorSwatchRow extends StatelessWidget {
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
         Expanded(
-          child: Text(
-            label,
-            style: const TextStyle(fontSize: 13, color: Colors.white70),
-          ),
+          child: Text(label, style: const TextStyle(fontSize: 13)),
         ),
         Row(
           mainAxisSize: MainAxisSize.min,
@@ -302,7 +335,7 @@ class _ColorSwatchRow extends StatelessWidget {
                     shape: BoxShape.circle,
                     border: Border.all(
                       color: isSelected
-                          ? const Color(0xFF7C5CFF)
+                          ? Theme.of(context).colorScheme.primary
                           : Colors.white38,
                       width: isSelected ? 3.0 : 1.2,
                     ),
@@ -333,7 +366,7 @@ class _ColorSwatchRow extends StatelessWidget {
                   color: isCustomColor ? Color(selectedArgb) : null,
                   border: Border.all(
                     color: isCustomColor
-                        ? const Color(0xFF7C5CFF)
+                        ? Theme.of(context).colorScheme.primary
                         : Colors.white54,
                     width: isCustomColor ? 3.0 : 1.2,
                   ),
