@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reels_sub/models/caption_block.dart';
+import 'package:reels_sub/models/overlay_layer.dart';
 import 'package:reels_sub/models/subtitle_style_config.dart';
 import 'package:reels_sub/models/word_token.dart';
 import 'package:reels_sub/services/ass_generator.dart';
@@ -137,7 +138,7 @@ void main() {
       videoWidth: 1080,
       videoHeight: 1920,
     );
-    expect(focusAss, contains(r'{\alpha&H75&}'));
+    expect(focusAss, contains(r'\alpha&H8C&'));
     expect(focusAss, contains(r'\alpha&H00&'));
     expect(focusAss, contains(r'\fscx122\fscy122\blur3'));
 
@@ -151,5 +152,142 @@ void main() {
       videoHeight: 1920,
     );
     expect(slideAss, contains(r'\move(540,1578,540,1540,0,140)'));
+  });
+
+  test('orangeStickerPop uses Lalezar, #FF7A00, white outline, and deterministic rotation', () {
+    final style = const SubtitleStyleConfig().applyPreset(
+      SubtitleStylePreset.orangeStickerPop,
+    );
+    const blocks = [
+      CaptionBlock(
+        id: 'b_pop',
+        words: [
+          WordToken(index: 0, text: 'عروض', start: 0.2, end: 0.6),
+          WordToken(index: 1, text: 'النهاردة', start: 0.6, end: 1.1),
+        ],
+      ),
+      CaptionBlock(
+        id: 'b_pop_2',
+        words: [
+          WordToken(index: 2, text: '150', start: 1.2, end: 1.6),
+          WordToken(index: 3, text: 'جنيه', start: 1.6, end: 2.0),
+        ],
+      ),
+    ];
+
+    final ass1 = AssGenerator.generateAss(
+      blocks: blocks,
+      style: style,
+      videoWidth: 1080,
+      videoHeight: 1920,
+    );
+    final ass2 = AssGenerator.generateAss(
+      blocks: blocks,
+      style: style,
+      videoWidth: 1080,
+      videoHeight: 1920,
+    );
+
+    expect(ass1, ass2);
+    expect(ass1, contains('Style: Default,Lalezar,'));
+    expect(ass1, contains('&H00007AFF')); // #FF7A00 in ASS BGR
+    expect(ass1, contains('&H00FFFFFF')); // White outline
+    expect(ass1, contains(r'\frz'));
+  });
+
+  test('goldenKaraokeFocus dims inactive words to 45% opacity and highlights active in #FF8C00', () {
+    final style = const SubtitleStyleConfig().applyPreset(
+      SubtitleStylePreset.goldenKaraokeFocus,
+    );
+    const blocks = [
+      CaptionBlock(
+        id: 'b_gk',
+        words: [
+          WordToken(index: 0, text: 'عرض', start: 0.0, end: 0.5),
+          WordToken(index: 1, text: 'طازة', start: 0.5, end: 1.0),
+          WordToken(index: 2, text: 'جدا', start: 1.0, end: 1.5),
+        ],
+      ),
+    ];
+
+    final ass = AssGenerator.generateAss(
+      blocks: blocks,
+      style: style,
+      videoWidth: 1080,
+      videoHeight: 1920,
+    );
+
+    expect(ass, contains(r'\alpha&H8C&'));
+    expect(ass, contains(r'\c&H00008CFF&')); // #FF8C00 in ASS BGR
+    expect(ass, contains(r'\alpha&H00&'));
+  });
+
+  test('commercialPriceImpact highlights price and renders opening hook on Layer 1', () {
+    final style = const SubtitleStyleConfig().applyPreset(
+      SubtitleStylePreset.commercialPriceImpact,
+    );
+    const blocks = [
+      CaptionBlock(
+        id: 'b_price',
+        words: [
+          WordToken(index: 0, text: '100%', start: 0.0, end: 0.4),
+          WordToken(index: 1, text: 'Fresh', start: 0.4, end: 0.8),
+          WordToken(index: 2, text: 'عرض', start: 0.8, end: 1.2),
+          WordToken(index: 3, text: '1300', start: 1.2, end: 1.6),
+          WordToken(index: 4, text: 'جنيه', start: 1.6, end: 2.0),
+        ],
+      ),
+    ];
+    final hook = OverlayLayer.openingHook(
+      text: 'POV: لما تلاقي عروض فراخ بالسعر ده',
+      durationSeconds: 3.5,
+    );
+
+    final ass = AssGenerator.generateAss(
+      blocks: blocks,
+      style: style,
+      videoWidth: 1080,
+      videoHeight: 1920,
+      overlays: [hook],
+      videoDurationSeconds: 10.0,
+    );
+
+    expect(ass, contains('Style: Highlight,'));
+    expect(ass, contains('100%'));
+    expect(ass, contains('Fresh'));
+    expect(ass, contains('1300'));
+    expect(ass, contains('Dialogue: 0,'));
+    expect(ass, contains('Dialogue: 1,0:00:00.00,0:00:03.50,'));
+    expect(ass, contains('POV: لما تلاقي عروض فراخ بالسعر ده'));
+  });
+
+  test('generateSrt produces valid SRT cues preserving line breaks and numeral style', () {
+    const blocks = [
+      CaptionBlock(
+        id: 'b1',
+        words: [
+          WordToken(index: 0, text: 'كيلو', start: 0.0, end: 0.5),
+          WordToken(index: 1, text: 'البانيه', start: 0.5, end: 1.0),
+          WordToken(
+            index: 2,
+            text: '150',
+            start: 1.0,
+            end: 1.5,
+            startsNewLine: true,
+          ),
+          WordToken(index: 3, text: 'جنيه', start: 1.5, end: 2.0),
+        ],
+      ),
+    ];
+
+    final westernSrt = AssGenerator.generateSrt(blocks);
+    expect(westernSrt, contains('1\n00:00:00,000 --> 00:00:02,000\n'));
+    expect(westernSrt, contains('كيلو البانيه\n150 جنيه'));
+
+    final arabicSrt = AssGenerator.generateSrt(
+      blocks,
+      numeralStyle: NumeralStyle.arabicIndic,
+    );
+    expect(arabicSrt, contains('١٥٠ جنيه'));
   });
 }

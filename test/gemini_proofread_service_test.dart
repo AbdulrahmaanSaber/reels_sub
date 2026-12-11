@@ -477,4 +477,56 @@ void main() {
     expect(result.applied, isTrue);
     expect(result.tokens[0].text, 'ما شاء');
   });
+
+  test('proofread passes personal vocabularyHints to Gemini request context', () async {
+    String? sentText;
+    final mockClient = MockClient((request) async {
+      final body = jsonDecode(request.body) as Map<String, dynamic>;
+      final contents = body['contents'] as List<dynamic>;
+      final parts = (contents.first as Map<String, dynamic>)['parts'] as List<dynamic>;
+      sentText = (parts.first as Map<String, dynamic>)['text'] as String?;
+
+      final payload = {
+        'candidates': [
+          {
+            'content': {
+              'parts': [
+                {
+                  'text': jsonEncode([
+                    {'i': 0, 'w': 'كيلو'},
+                    {'i': 1, 'w': 'البانيه'},
+                    {'i': 2, 'w': '150'},
+                    {'i': 3, 'w': 'جنيه'},
+                  ]),
+                },
+              ],
+            },
+          },
+        ],
+      };
+      return http.Response.bytes(
+        utf8.encode(jsonEncode(payload)),
+        200,
+        headers: const {'content-type': 'application/json; charset=utf-8'},
+      );
+    });
+
+    final service = GeminiProofreadService();
+    final result = await service.proofread(
+      tokens: const [
+        WordToken(index: 0, text: 'كيلو', start: 0.0, end: 0.5),
+        WordToken(index: 1, text: 'البنية', start: 0.5, end: 1.0),
+        WordToken(index: 2, text: '150', start: 1.0, end: 1.5),
+        WordToken(index: 3, text: 'جنيه', start: 1.5, end: 2.0),
+      ],
+      apiKey: 'test-gemini-key',
+      vocabularyHints: const ['البانيه', 'طيور المملكة'],
+      client: mockClient,
+    );
+
+    expect(sentText, isNotNull);
+    expect(sentText, contains('طيور المملكة'));
+    expect(result.applied, isTrue);
+    expect(result.tokens[1].text, 'البانيه');
+  });
 }
