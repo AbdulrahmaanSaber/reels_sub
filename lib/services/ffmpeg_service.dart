@@ -130,6 +130,42 @@ class FFmpegService {
     return outputMp3Path;
   }
 
+  /// Extracts 16 kHz mono 16-bit PCM WAV from [videoPath] for offline Whisper.
+  Future<String> extractAudioToWav({
+    required String videoPath,
+    required String outputWavPath,
+  }) async {
+    final outFile = File(outputWavPath);
+    if (await outFile.exists()) {
+      await outFile.delete();
+    }
+
+    final args = <String>[
+      '-y',
+      '-i',
+      videoPath,
+      '-vn',
+      '-ac',
+      '1',
+      '-ar',
+      '16000',
+      '-c:a',
+      'pcm_s16le',
+      outputWavPath,
+    ];
+
+    final session = await FFmpegKit.executeWithArguments(args);
+    final returnCode = await session.getReturnCode();
+    if (!ReturnCode.isSuccess(returnCode)) {
+      final logs = await session.getAllLogsAsString();
+      throw Exception(
+        'WAV extraction failed (code ${returnCode?.getValue()}): '
+        '${_tailLogs(logs)}',
+      );
+    }
+    return outputWavPath;
+  }
+
   /// Burns [assFilePath] subtitles into [inputVideoPath] using `libass` and
   /// bundled fonts in [fontsDir]. Reports progress in `[0.0, 1.0]`.
   Future<String> burnSubtitles({

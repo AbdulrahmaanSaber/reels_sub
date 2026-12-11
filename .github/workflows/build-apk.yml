@@ -35,6 +35,16 @@ jobs:
       - name: Run unit tests
         run: flutter test
 
+      - name: Ensure Android CMake 3.22.1 for native Whisper
+        run: |
+          SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          if [ ! -d "$SDK_DIR/cmake/3.22.1" ]; then
+            SDKMANAGER=$(find "$SDK_DIR/cmdline-tools" -name sdkmanager | head -n 1)
+            if [ -n "$SDKMANAGER" ]; then
+              yes | "$SDKMANAGER" --sdk_root="$SDK_DIR" "cmake;3.22.1" >/dev/null || true
+            fi
+          fi
+
       - name: Generate release keystore
         run: |
           keytool -genkeypair -v \

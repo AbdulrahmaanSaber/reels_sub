@@ -2,17 +2,27 @@ import 'dart:math' as math;
 
 import 'package:reels_sub/models/caption_block.dart';
 import 'package:reels_sub/models/word_token.dart';
+import 'package:reels_sub/services/ass_generator.dart';
 
-/// Pure CapCut-style block grouping, multiline editing, splitting, and merging logic.
+/// Pure CapCut-style block grouping, smart 2-line splitting (5+2), multiline
+/// editing, splitting, and merging logic.
 class CaptionEditorLogic {
   const CaptionEditorLogic._();
 
   /// Groups timed [tokens] into [CaptionBlock]s using [maxWordsPerBlock] and
   /// natural speech pauses >= [pauseThresholdSeconds].
+  ///
+  /// When [enableSmartTwoLineSplit] is true and a block has > 5 words (with no
+  /// explicit line break yet), automatically sets `startsNewLine = true` after
+  /// up to 5 words (e.g., 5+2 or 4+2) to match clean 2-line Reels framing.
+  /// When [autoHighlightOffers] is true, blocks containing numbers/prices/offers
+  /// automatically receive `isHighlighted = true`.
   static List<CaptionBlock> autoGroupTokens(
     List<WordToken> tokens, {
     int maxWordsPerBlock = 7,
     double pauseThresholdSeconds = 0.65,
+    bool enableSmartTwoLineSplit = true,
+    bool autoHighlightOffers = true,
   }) {
     if (tokens.isEmpty) return const [];
     final safeMaxWords = math.max(1, maxWordsPerBlock);
@@ -22,14 +32,30 @@ class CaptionEditorLogic {
     void flushCurrent() {
       if (currentWords.isEmpty) return;
       final normalized = <WordToken>[];
+      var hasExplicitLineBreak = false;
       for (var i = 0; i < currentWords.length; i++) {
         final w = currentWords[i];
-        normalized.add(i == 0 ? w.copyWith(startsNewLine: false) : w);
+        final newLine = i == 0 ? false : w.startsNewLine;
+        if (newLine) hasExplicitLineBreak = true;
+        normalized.add(w.copyWith(startsNewLine: newLine));
       }
+
+      if (enableSmartTwoLineSplit &&
+          !hasExplicitLineBreak &&
+          normalized.length > 5) {
+        final splitIdx = normalized.length == 6 ? 4 : 5;
+        normalized[splitIdx] =
+            normalized[splitIdx].copyWith(startsNewLine: true);
+      }
+
+      final isOfferBlock = autoHighlightOffers &&
+          normalized.any((w) => AssGenerator.isWordAutoHighlighted(w.text));
+
       blocks.add(
         CaptionBlock(
           id: 'block_${blocks.length}',
           words: normalized,
+          isHighlighted: isOfferBlock,
         ),
       );
       currentWords = <WordToken>[];
@@ -56,8 +82,9 @@ class CaptionEditorLogic {
   ///   subsequent line.
   /// - If the resulting word count matches [block.words.length], original word
   ///   timestamps are preserved verbatim.
-  /// - If words were added or removed, timestamps are smoothly redistributed
-  ///   across `[block.start, block.end]`.
+  /// - If words were added or removed, timestamps are redistributed across
+  ///   `[block.start, block.end]` with a `1.4x` reading-hold weight on the
+  ///   final word.
   static CaptionBlock updateBlockFromEditableText(
     CaptionBlock block,
     String editedText,
@@ -103,14 +130,25 @@ class CaptionEditorLogic {
     final rangeStart = block.words.isNotEmpty ? block.start : 0.0;
     final rawEnd = block.words.isNotEmpty ? block.end : rangeStart + 1.0;
     final rangeEnd = rawEnd > rangeStart + 0.15 ? rawEnd : rangeStart + 0.5;
-    final step = (rangeEnd - rangeStart) / parsedWords.length;
+    final totalSpan = rangeEnd - rangeStart;
 
+    final weights = List<double>.generate(
+      parsedWords.length,
+      (i) => (parsedWords.length > 1 && i == parsedWords.length - 1) ? 1.4 : 1.0,
+    );
+    final totalWeight = weights.fold<double>(0.0, (a, b) => a + b);
+
+    var cursor = rangeStart;
     final redistributed = List<WordToken>.generate(parsedWords.length, (i) {
+      final span = totalSpan * (weights[i] / totalWeight);
+      final wStart = cursor;
+      final wEnd = cursor + span;
+      cursor = wEnd;
       return WordToken(
         index: baseIndex + i,
         text: parsedWords[i].text,
-        start: rangeStart + i * step,
-        end: rangeStart + (i + 1) * step,
+        start: wStart,
+        end: wEnd,
         startsNewLine: parsedWords[i].startsNewLine,
       );
     });
@@ -172,7 +210,6 @@ class CaptionEditorLogic {
       ...next.words.map((w) => w.copyWith()),
     ];
 
-    // Ensure first word of merged block never carries startsNewLine = true.
     if (mergedWords.isNotEmpty && mergedWords.first.startsNewLine) {
       mergedWords[0] = mergedWords[0].copyWith(startsNewLine: false);
     }
@@ -219,13 +256,11 @@ class CaptionEditorLogic {
     var offset = 0;
     for (var i = 0; i < block.words.length; i++) {
       if (i > 0) {
-        offset += 1; // space or '\n' separator
+        offset += 1;
       }
       final wordEnd = offset + block.words[i].text.length;
       if (clampedCursor <= wordEnd) {
-        // If cursor is in/at the very first word, split right after it.
         if (i == 0) return 1;
-        // If cursor is closer to the start of word `i` or inside it, split at `i`.
         return i;
       }
       offset = wordEnd;

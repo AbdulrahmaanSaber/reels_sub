@@ -5,6 +5,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:reels_sub/providers/editor_provider.dart';
+import 'package:reels_sub/providers/settings_provider.dart';
 import 'package:reels_sub/widgets/export_dialog.dart';
 import 'package:reels_sub/widgets/live_caption_overlay.dart';
 import 'package:reels_sub/widgets/settings_dialog.dart';
@@ -148,6 +149,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
     );
 
     final state = ref.watch(editorProvider);
+    final settings = ref.watch(settingsProvider);
     final notifier = ref.read(editorProvider.notifier);
 
     return DefaultTabController(
@@ -155,9 +157,46 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
       child: Scaffold(
         appBar: AppBar(
           titleSpacing: 0,
-          title: const Text(
-            'Editor',
-            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
+          title: InkWell(
+            borderRadius: BorderRadius.circular(20),
+            onTap: () => showDialog<void>(
+              context: context,
+              builder: (_) => const SettingsDialog(),
+            ),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              decoration: BoxDecoration(
+                color: settings.isOffline
+                    ? const Color(0xFF00E676).withValues(alpha: 0.15)
+                    : const Color(0xFF7C5CFF).withValues(alpha: 0.2),
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(
+                  color: settings.isOffline
+                      ? const Color(0xFF00E676)
+                      : const Color(0xFF7C5CFF),
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    settings.isOffline ? Icons.offline_bolt : Icons.cloud_done,
+                    size: 14,
+                    color: settings.isOffline
+                        ? const Color(0xFF00E676)
+                        : const Color(0xFFA78BFA),
+                  ),
+                  const SizedBox(width: 5),
+                  Text(
+                    settings.isOffline ? 'Offline' : 'Online',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
           actions: [
             FilledButton.tonalIcon(

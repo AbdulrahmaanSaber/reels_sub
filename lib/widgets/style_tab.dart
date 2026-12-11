@@ -7,22 +7,22 @@ class StyleTab extends ConsumerWidget {
   const StyleTab({super.key});
 
   static const List<int> _textSwatches = [
+    0xFFFF1414, // Reels Red
     0xFFFFFFFF, // White
-    0xFFFF3B30, // Red
     0xFFFFD600, // Yellow
     0xFF000000, // Black
   ];
 
   static const List<int> _outlineSwatches = [
-    0xFF000000, // Black
     0xFFFFFFFF, // White
+    0xFF000000, // Black
     0xFF1E1E2E, // Dark Slate
     0xFFB00020, // Deep Red
   ];
 
   static const List<int> _highlightSwatches = [
+    0xFFFF0000, // Punch Red
     0xFFFFD600, // Gold Yellow
-    0xFFFF3B30, // Red
     0xFF00E5FF, // Cyan
     0xFF00E676, // Lime Green
     0xFFFFFFFF, // White
@@ -36,6 +36,44 @@ class StyleTab extends ConsumerWidget {
     return ListView(
       padding: const EdgeInsets.all(14),
       children: [
+        const Text(
+          'Quick Presets',
+          style: TextStyle(fontSize: 13, color: Colors.white70),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: SubtitleStylePreset.values.map((preset) {
+            final isActive = style.textColorArgb == preset.textColorArgb &&
+                style.outlineColorArgb == preset.outlineColorArgb &&
+                style.font == preset.font;
+            return Expanded(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                child: ActionChip(
+                  backgroundColor: isActive
+                      ? const Color(0xFF2D254D)
+                      : const Color(0xFF1A1A24),
+                  side: BorderSide(
+                    color:
+                        isActive ? const Color(0xFF7C5CFF) : Colors.white12,
+                  ),
+                  label: SizedBox(
+                    width: double.infinity,
+                    child: Text(
+                      preset.label,
+                      textAlign: TextAlign.center,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                  ),
+                  onPressed: () =>
+                      notifier.updateStyle(style.applyPreset(preset)),
+                ),
+              ),
+            );
+          }).toList(),
+        ),
+        const SizedBox(height: 14),
         const Text(
           'Arabic Bold Font',
           style: TextStyle(fontSize: 13, color: Colors.white70),
@@ -105,7 +143,7 @@ class StyleTab extends ConsumerWidget {
         ),
         const SizedBox(height: 8),
         _ColorSwatchRow(
-          label: 'Highlight Color (Numbers & Offers)',
+          label: 'Highlight Color (Offers & Numbers)',
           colors: _highlightSwatches,
           selectedArgb: style.highlightColorArgb,
           onSelect: (argb) =>

@@ -6,14 +6,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:gal/gal.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:reels_sub/models/caption_block.dart';
+import 'package:reels_sub/models/offline_whisper_model.dart';
 import 'package:reels_sub/models/subtitle_style_config.dart';
 import 'package:reels_sub/models/word_token.dart';
 import 'package:reels_sub/providers/settings_provider.dart';
 import 'package:reels_sub/services/ass_generator.dart';
 import 'package:reels_sub/services/caption_editor_logic.dart';
+import 'package:reels_sub/services/egyptian_normalizer.dart';
 import 'package:reels_sub/services/ffmpeg_service.dart';
 import 'package:reels_sub/services/font_asset_service.dart';
 import 'package:reels_sub/services/gemini_proofread_service.dart';
+import 'package:reels_sub/services/local_whisper_service.dart';
+import 'package:reels_sub/services/settings_service.dart';
 import 'package:reels_sub/services/stt_service.dart';
 import 'package:share_plus/share_plus.dart';
 
@@ -22,6 +26,8 @@ enum TranscriptionStage {
   extractingAudio,
   transcribingGroq,
   polishingGemini,
+  transcribingOfflineWhisper,
+  normalizingEgyptian,
   ready,
   error,
 }
@@ -37,6 +43,10 @@ extension TranscriptionStageLabel on TranscriptionStage {
         return 'Transcribing with Groq...';
       case TranscriptionStage.polishingGemini:
         return 'Polishing Egyptian Arabic with Gemini...';
+      case TranscriptionStage.transcribingOfflineWhisper:
+        return 'Transcribing locally with Whisper...';
+      case TranscriptionStage.normalizingEgyptian:
+        return 'Polishing Egyptian dialect locally...';
       case TranscriptionStage.ready:
         return 'Subtitles ready';
       case TranscriptionStage.error:
@@ -69,6 +79,9 @@ class EditorState {
     this.savedToGallery = false,
     this.activeBlockIndex,
     this.blocksVersion = 0,
+    this.downloadedModels = const {},
+    this.downloadingModel,
+    this.modelDownloadProgress = 0.0,
   });
 
   final String? videoPath;
@@ -86,15 +99,17 @@ class EditorState {
   final String? exportError;
   final bool savedToGallery;
   final int? activeBlockIndex;
-
-  /// Incremented when blocks are structurally replaced (regroup/split/merge/STT)
-  /// so multiline TextEditingControllers synchronize cleanly.
   final int blocksVersion;
+  final Set<OfflineWhisperModel> downloadedModels;
+  final OfflineWhisperModel? downloadingModel;
+  final double modelDownloadProgress;
 
   bool get isTranscribing =>
       transcriptionStage == TranscriptionStage.extractingAudio ||
       transcriptionStage == TranscriptionStage.transcribingGroq ||
-      transcriptionStage == TranscriptionStage.polishingGemini;
+      transcriptionStage == TranscriptionStage.polishingGemini ||
+      transcriptionStage == TranscriptionStage.transcribingOfflineWhisper ||
+      transcriptionStage == TranscriptionStage.normalizingEgyptian;
 
   EditorState copyWith({
     String? videoPath,
@@ -117,6 +132,10 @@ class EditorState {
     int? activeBlockIndex,
     bool clearActiveBlockIndex = false,
     int? blocksVersion,
+    Set<OfflineWhisperModel>? downloadedModels,
+    OfflineWhisperModel? downloadingModel,
+    bool clearDownloadingModel = false,
+    double? modelDownloadProgress,
   }) {
     return EditorState(
       videoPath: videoPath ?? this.videoPath,
@@ -139,6 +158,12 @@ class EditorState {
           ? null
           : (activeBlockIndex ?? this.activeBlockIndex),
       blocksVersion: blocksVersion ?? this.blocksVersion,
+      downloadedModels: downloadedModels ?? this.downloadedModels,
+      downloadingModel: clearDownloadingModel
+          ? null
+          : (downloadingModel ?? this.downloadingModel),
+      modelDownloadProgress:
+          modelDownloadProgress ?? this.modelDownloadProgress,
     );
   }
 }
@@ -148,10 +173,14 @@ class EditorNotifier extends Notifier<EditorState> {
   final FFmpegService _ffmpegService = FFmpegService();
   final SttService _sttService = SttService();
   final GeminiProofreadService _geminiService = GeminiProofreadService();
+  final LocalWhisperService _localWhisperService = LocalWhisperService();
 
   @override
   EditorState build() {
-    Future.microtask(ensureFontsReady);
+    Future.microtask(() async {
+      await ensureFontsReady();
+      await refreshDownloadedModels();
+    });
     return const EditorState();
   }
 
@@ -160,6 +189,49 @@ class EditorNotifier extends Notifier<EditorState> {
     final dir = await _fontService.ensureFontsExtracted();
     state = state.copyWith(fontsDir: dir);
     return dir;
+  }
+
+  Future<void> refreshDownloadedModels() async {
+    try {
+      final downloaded = await _localWhisperService.getDownloadedModels();
+      state = state.copyWith(downloadedModels: downloaded);
+    } catch (_) {
+      // Ignore during unit tests without platform path_provider.
+    }
+  }
+
+  Future<void> downloadOfflineModel(OfflineWhisperModel model) async {
+    if (state.downloadingModel != null) return;
+    state = state.copyWith(
+      downloadingModel: model,
+      modelDownloadProgress: 0.0,
+    );
+    try {
+      await _localWhisperService.downloadModel(
+        model,
+        onProgress: (progress, _, _) {
+          state = state.copyWith(modelDownloadProgress: progress);
+        },
+      );
+      await refreshDownloadedModels();
+      state = state.copyWith(
+        clearDownloadingModel: true,
+        modelDownloadProgress: 1.0,
+      );
+      _emitToast('${model.displayName} is ready for offline use.');
+    } catch (e) {
+      state = state.copyWith(
+        clearDownloadingModel: true,
+        modelDownloadProgress: 0.0,
+      );
+      _emitToast('Model download failed: $e');
+    }
+  }
+
+  Future<void> deleteOfflineModel(OfflineWhisperModel model) async {
+    await _localWhisperService.deleteModel(model);
+    await refreshDownloadedModels();
+    _emitToast('Deleted ${model.displayName}.');
   }
 
   Future<void> loadVideo(String path) async {
@@ -176,14 +248,18 @@ class EditorNotifier extends Notifier<EditorState> {
       );
     }
 
-    final defaultMarginV = metadata.isVertical ? 320 : 110;
-    state = EditorState(
+    final defaultMarginV = metadata.isVertical ? 380 : 110;
+    state = state.copyWith(
       videoPath: path,
       videoMetadata: metadata,
-      fontsDir: state.fontsDir,
       blocks: const [],
       style: state.style.copyWith(marginV: defaultMarginV),
       transcriptionStage: TranscriptionStage.idle,
+      clearStageError: true,
+      clearExportedVideoPath: true,
+      clearExportError: true,
+      savedToGallery: false,
+      clearActiveBlockIndex: true,
       blocksVersion: state.blocksVersion + 1,
     );
   }
@@ -193,8 +269,86 @@ class EditorNotifier extends Notifier<EditorState> {
     if (videoPath == null) return;
 
     final settings = ref.read(settingsProvider);
+    if (settings.mode == TranscriptionMode.offline) {
+      await _runOfflinePipeline(videoPath, settings);
+    } else {
+      await _runOnlinePipeline(videoPath, settings);
+    }
+  }
+
+  Future<void> _runOfflinePipeline(
+    String videoPath,
+    AppSettings settings,
+  ) async {
+    final model = settings.offlineModel;
+    final downloaded = await _localWhisperService.isModelDownloaded(model);
+    if (!downloaded) {
+      _emitToast(
+        'Download ${model.displayName} in Settings first to transcribe offline.',
+      );
+      return;
+    }
+
+    try {
+      state = state.copyWith(
+        transcriptionStage: TranscriptionStage.extractingAudio,
+        clearStageError: true,
+      );
+
+      final tempDir = await getTemporaryDirectory();
+      final wavPath =
+          '${tempDir.path}/reelssub_audio_${DateTime.now().millisecondsSinceEpoch}.wav';
+      await _ffmpegService.extractAudioToWav(
+        videoPath: videoPath,
+        outputWavPath: wavPath,
+      );
+
+      state = state.copyWith(
+        transcriptionStage: TranscriptionStage.transcribingOfflineWhisper,
+      );
+
+      final rawTokens = await _localWhisperService.transcribeWav(
+        wavPath: wavPath,
+        model: model,
+      );
+
+      state = state.copyWith(
+        transcriptionStage: TranscriptionStage.normalizingEgyptian,
+      );
+
+      final tokens = EgyptianDialectNormalizer.normalizeTokens(rawTokens);
+      if (tokens.isEmpty) {
+        throw Exception('No recognizable Arabic speech found offline.');
+      }
+
+      final grouped = CaptionEditorLogic.autoGroupTokens(
+        tokens,
+        maxWordsPerBlock: state.style.maxWordsPerBlock,
+      );
+
+      state = state.copyWith(
+        blocks: grouped,
+        transcriptionStage: TranscriptionStage.ready,
+        blocksVersion: state.blocksVersion + 1,
+        activeBlockIndex: grouped.isNotEmpty ? 0 : null,
+      );
+    } catch (e) {
+      state = state.copyWith(
+        transcriptionStage: TranscriptionStage.error,
+        stageError: e.toString(),
+      );
+      _emitToast('Offline transcription failed: $e');
+    }
+  }
+
+  Future<void> _runOnlinePipeline(
+    String videoPath,
+    AppSettings settings,
+  ) async {
     if (!settings.hasGroqKey) {
-      _emitToast('Add your Groq API Key in Settings, or use Demo / Import SRT.');
+      _emitToast(
+        'Add Groq API Key in Settings, switch to Offline Mode, or use Demo / SRT.',
+      );
       return;
     }
 
@@ -228,11 +382,23 @@ class EditorNotifier extends Notifier<EditorState> {
         final proofread = await _geminiService.proofread(
           tokens: tokens,
           apiKey: settings.geminiApiKey,
+          modelId: settings.geminiModel,
+          audioMp3Path: settings.geminiSendAudio ? mp3Path : null,
         );
         tokens = proofread.tokens;
-        if (!proofread.applied && proofread.fallbackReason != null) {
+        if (proofread.resolvedModelId != null &&
+            proofread.resolvedModelId != settings.geminiModel) {
+          await ref
+              .read(settingsProvider.notifier)
+              .updateGeminiModel(proofread.resolvedModelId!);
+          _emitToast(
+            'Auto-switched Gemini model to ${proofread.resolvedModelId}.',
+          );
+        } else if (!proofread.applied && proofread.fallbackReason != null) {
           _emitToast(proofread.fallbackReason!);
         }
+      } else {
+        tokens = EgyptianDialectNormalizer.normalizeTokens(tokens);
       }
 
       final grouped = CaptionEditorLogic.autoGroupTokens(

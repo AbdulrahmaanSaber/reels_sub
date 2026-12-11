@@ -20,9 +20,10 @@ void main() {
     WordToken(index: 3, text: 'جنيه', start: 1.2, end: 1.6),
   ];
 
-  test('proofread applies Egyptian corrections while preserving timestamps and line breaks', () async {
+  test('proofread uses selected modelId and preserves timestamps and line breaks', () async {
     final mockClient = MockClient((request) async {
       expect(request.headers['x-goog-api-key'], 'test-gemini-key');
+      expect(request.url.path, contains('/gemini-3.5-flash-lite:generateContent'));
       final geminiPayload = {
         'candidates': [
           {
@@ -52,10 +53,12 @@ void main() {
     final result = await service.proofread(
       tokens: rawTokens,
       apiKey: 'test-gemini-key',
+      modelId: 'gemini-3.5-flash-lite',
       client: mockClient,
     );
 
     expect(result.applied, isTrue);
+    expect(result.resolvedModelId, 'gemini-3.5-flash-lite');
     expect(result.fallbackReason, isNull);
     expect(result.tokens.length, rawTokens.length);
     expect(result.tokens[0].text, 'كيلو');
@@ -67,6 +70,78 @@ void main() {
       expect(result.tokens[i].end, rawTokens[i].end);
       expect(result.tokens[i].index, rawTokens[i].index);
     }
+  });
+
+  test('proofread auto-heals 404 by fetching available models and retrying', () async {
+    var callCount = 0;
+    final mockClient = MockClient((request) async {
+      callCount++;
+      if (request.method == 'POST' &&
+          request.url.path.contains('/gemini-old-model:generateContent')) {
+        return http.Response('{"error":"not found"}', 404);
+      }
+      if (request.method == 'GET' && request.url.path.endsWith('/v1beta/models')) {
+        return http.Response(
+          jsonEncode({
+            'models': [
+              {
+                'name': 'models/gemini-3.8-pro',
+                'supportedGenerationMethods': ['generateContent'],
+              },
+              {
+                'name': 'models/gemini-3.5-flash-lite',
+                'supportedGenerationMethods': ['generateContent'],
+              },
+              {
+                'name': 'models/gemini-embedding-001',
+                'supportedGenerationMethods': ['embedContent'],
+              },
+            ],
+          }),
+          200,
+        );
+      }
+      if (request.method == 'POST' &&
+          request.url.path.contains('/gemini-3.5-flash-lite:generateContent')) {
+        final payload = {
+          'candidates': [
+            {
+              'content': {
+                'parts': [
+                  {
+                    'text': jsonEncode([
+                      {'i': 0, 'w': 'كيلو'},
+                      {'i': 1, 'w': 'و800'},
+                      {'i': 2, 'w': '1200'},
+                      {'i': 3, 'w': 'جنيه'},
+                    ]),
+                  },
+                ],
+              },
+            },
+          ],
+        };
+        return http.Response.bytes(
+          utf8.encode(jsonEncode(payload)),
+          200,
+          headers: const {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      return http.Response('unexpected', 500);
+    });
+
+    final service = GeminiProofreadService();
+    final result = await service.proofread(
+      tokens: rawTokens,
+      apiKey: 'test-gemini-key',
+      modelId: 'gemini-old-model',
+      client: mockClient,
+    );
+
+    expect(callCount, 3);
+    expect(result.applied, isTrue);
+    expect(result.resolvedModelId, 'gemini-3.5-flash-lite');
+    expect(result.tokens[0].text, 'كيلو');
   });
 
   test('proofread falls back gracefully when Gemini returns mismatched array length', () async {
@@ -103,7 +178,10 @@ void main() {
 
     expect(result.applied, isFalse);
     expect(result.fallbackReason, contains('mismatch'));
-    expect(result.tokens, equals(rawTokens));
+    // Fallback preserves timestamps and applies local Egyptian normalization.
+    expect(result.tokens.length, rawTokens.length);
+    expect(result.tokens[0].text, 'كيلو');
+    expect(result.tokens[2].text, '1200');
   });
 
   test('proofread falls back gracefully on HTTP error', () async {
@@ -120,6 +198,6 @@ void main() {
 
     expect(result.applied, isFalse);
     expect(result.fallbackReason, contains('429'));
-    expect(result.tokens, equals(rawTokens));
+    expect(result.tokens.length, rawTokens.length);
   });
 }

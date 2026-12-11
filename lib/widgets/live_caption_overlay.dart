@@ -220,7 +220,7 @@ class _OutlinedSubtitleLines extends StatelessWidget {
       final w = lineWords[i];
       final isHighlighted =
           blockHighlighted || AssGenerator.isWordAutoHighlighted(w.text);
-      final effectiveSize = isHighlighted ? fontSize * 1.18 : fontSize;
+      final effectiveSize = isHighlighted ? fontSize * 1.24 : fontSize;
       final fillColor = isHighlighted ? style.highlightColor : style.textColor;
 
       final textStyle = TextStyle(

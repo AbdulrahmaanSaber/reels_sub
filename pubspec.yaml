@@ -18,6 +18,7 @@ dependencies:
   http: ^1.6.0
   shared_preferences: ^2.5.6
   ffmpeg_kit_flutter_new: ^5.0.0
+  whisper_ggml_plus: ^1.5.2
 
 dev_dependencies:
   flutter_test:

@@ -23,9 +23,35 @@ void main() {
 
     expect(blocks.length, 4);
     expect(blocks[0].words.map((w) => w.text), ['يا', 'جماعة', 'عندنا']);
+    expect(blocks[0].isHighlighted, isFalse);
     expect(blocks[1].words.map((w) => w.text), ['عرض']);
+    expect(blocks[1].isHighlighted, isTrue);
     expect(blocks[2].words.map((w) => w.text), ['كيلو', 'بـ', '1200']);
+    expect(blocks[2].isHighlighted, isTrue);
     expect(blocks[3].words.map((w) => w.text), ['جنيه']);
+    expect(blocks[3].isHighlighted, isTrue);
+  });
+
+  test('autoGroupTokens applies 5+2 smart 2-line split when block has 7 words', () {
+    final sevenWords = List<WordToken>.generate(
+      7,
+      (i) => WordToken(
+        index: i,
+        text: 'كلمة$i',
+        start: i * 0.4,
+        end: (i + 1) * 0.4,
+      ),
+    );
+
+    final blocks = CaptionEditorLogic.autoGroupTokens(
+      sevenWords,
+      maxWordsPerBlock: 7,
+      autoHighlightOffers: false,
+    );
+
+    expect(blocks.length, 1);
+    expect(blocks.first.words[5].startsNewLine, isTrue);
+    expect(blocks.first.editableText, 'كلمة0 كلمة1 كلمة2 كلمة3 كلمة4\nكلمة5 كلمة6');
   });
 
   test('updateBlockFromEditableText preserves timestamps and sets startsNewLine on Enter', () {
@@ -47,7 +73,6 @@ void main() {
     expect(edited.words[3].startsNewLine, isFalse);
     expect(edited.words[3].text, 'عرض!');
 
-    // Exact timestamps preserved when word count matches.
     for (var i = 0; i < 4; i++) {
       expect(edited.words[i].start, block.words[i].start);
       expect(edited.words[i].end, block.words[i].end);
@@ -55,7 +80,7 @@ void main() {
     expect(edited.editableText, 'يا جماعة\nعندنا عرض!');
   });
 
-  test('updateBlockFromEditableText redistributes timestamps when word count changes', () {
+  test('updateBlockFromEditableText redistributes timestamps with 1.4x final hold when word count changes', () {
     final blocks = CaptionEditorLogic.autoGroupTokens(
       sampleTokens().sublist(0, 4),
       maxWordsPerBlock: 7,
@@ -74,6 +99,9 @@ void main() {
     for (var i = 1; i < edited.words.length; i++) {
       expect(edited.words[i].start, greaterThan(edited.words[i - 1].start));
     }
+    final firstSpan = edited.words.first.end - edited.words.first.start;
+    final lastSpan = edited.words.last.end - edited.words.last.start;
+    expect(lastSpan, closeTo(firstSpan * 1.4, 0.001));
   });
 
   test('splitBlockAtCursor and mergeBlockWithNext round-trip cleanly', () {
@@ -81,7 +109,6 @@ void main() {
       sampleTokens().sublist(0, 4),
       maxWordsPerBlock: 7,
     );
-    // "يا جماعة عندنا عرض" -> cursor at index 9 ("عندنا")
     final split = CaptionEditorLogic.splitBlockAtCursor(blocks, 0, 9);
     expect(split.length, 2);
     expect(split[0].words.map((w) => w.text), ['يا', 'جماعة']);

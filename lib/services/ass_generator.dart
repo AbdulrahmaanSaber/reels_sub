@@ -3,16 +3,22 @@ import 'package:reels_sub/models/subtitle_style_config.dart';
 import 'package:reels_sub/models/word_token.dart';
 
 /// Pure Dart engine that generates UTF-8 Advanced SubStation Alpha (`.ass`)
-/// files with RTL shaping hints, custom `\N` line breaks, 3 template modes,
-/// and Egyptian Arabic promotional keyword auto-highlighting.
+/// files with RTL shaping hints, custom `\N` line breaks, pop-in scale
+/// animations, 3 template modes, and Egyptian Arabic promotional keyword
+/// auto-highlighting.
 class AssGenerator {
   const AssGenerator._();
 
   /// Matches numbers and common Egyptian Reels promotional/measurement keywords.
   static final RegExp highlightRegex =
-      RegExp(r'\d+|جنيه|كيلو|عرض|خصم|بلاش');
+      RegExp(r'\d+|جنيه|كيلو|أجواز|عرض|خصم|بلاش|بدل');
 
   static final RegExp _arabicCharRegex = RegExp(r'[\u0600-\u06FF]');
+
+  static const String _defaultPopAnimTag =
+      r'{\fscx95\fscy95\t(0,60,\fscx100\fscy100)}';
+  static const String _highlightPopAnimTag =
+      r'{\fscx90\fscy90\t(0,70,\fscx104\fscy104)\t(70,130,\fscx100\fscy100)}';
 
   static bool isWordAutoHighlighted(String word) =>
       highlightRegex.hasMatch(word);
@@ -70,8 +76,9 @@ class AssGenerator {
     final highlightAss = argbToAssColor(style.highlightColorArgb);
 
     final baseFontSize = style.fontSize.round();
-    final highlightFontSize = (style.fontSize * 1.18).round();
-    final outlineWidth = style.outlineThickness.toStringAsFixed(1);
+    final highlightFontSize = (style.fontSize * 1.24).round();
+    final baseOutline = style.outlineThickness.toStringAsFixed(1);
+    final highlightOutline = (style.outlineThickness + 2.0).toStringAsFixed(1);
     final marginV = style.marginV.clamp(20, playResY - 60);
 
     final buf = StringBuffer();
@@ -94,13 +101,13 @@ class AssGenerator {
     );
     buf.writeln(
       'Style: Default,${style.font.fontFamily},$baseFontSize,$primaryAss,'
-      '$primaryAss,$outlineAss,&H80000000,-1,0,0,0,100,100,0,0,1,'
-      '$outlineWidth,1.5,2,48,48,$marginV,1',
+      '$primaryAss,$outlineAss,&H90000000,-1,0,0,0,100,100,0,0,1,'
+      '$baseOutline,4.0,2,45,45,$marginV,1',
     );
     buf.writeln(
       'Style: Highlight,${style.font.fontFamily},$highlightFontSize,'
-      '$highlightAss,$highlightAss,$outlineAss,&H80000000,-1,0,0,0,100,100,0,'
-      '0,1,$outlineWidth,1.5,2,48,48,$marginV,1',
+      '$highlightAss,$highlightAss,$outlineAss,&HA0000000,-1,0,0,0,100,100,0,'
+      '0,1,$highlightOutline,5.0,2,45,45,$marginV,1',
     );
     buf.writeln('');
 
@@ -169,9 +176,13 @@ class AssGenerator {
         highlightFontSize: highlightFontSize,
       );
 
+      final animPrefix = i == 0
+          ? (block.isHighlighted ? _highlightPopAnimTag : _defaultPopAnimTag)
+          : '';
+
       buf.writeln(
         'Dialogue: 0,${formatAssTimestamp(start)},${formatAssTimestamp(end)},'
-        '$styleName,,0,0,0,,$formattedText',
+        '$styleName,,0,0,0,,$animPrefix$formattedText',
       );
     }
   }
@@ -186,10 +197,11 @@ class AssGenerator {
       final highlighted =
           block.isHighlighted || isWordAutoHighlighted(word.text);
       final styleName = highlighted ? 'Highlight' : 'Default';
+      final animPrefix = highlighted ? _highlightPopAnimTag : _defaultPopAnimTag;
       final escaped = _applyRtlHintIfArabic(escapeAssText(word.text));
       buf.writeln(
         'Dialogue: 0,${formatAssTimestamp(start)},${formatAssTimestamp(end)},'
-        '$styleName,,0,0,0,,$escaped',
+        '$styleName,,0,0,0,,$animPrefix$escaped',
       );
     }
   }
@@ -205,6 +217,8 @@ class AssGenerator {
     final start = block.start;
     final end = block.end > start ? block.end : start + 0.25;
     final styleName = block.isHighlighted ? 'Highlight' : 'Default';
+    final animPrefix =
+        block.isHighlighted ? _highlightPopAnimTag : _defaultPopAnimTag;
     final formattedText = _formatWordsWithLines(
       block.words,
       blockHighlighted: block.isHighlighted,
@@ -216,7 +230,7 @@ class AssGenerator {
 
     buf.writeln(
       'Dialogue: 0,${formatAssTimestamp(start)},${formatAssTimestamp(end)},'
-      '$styleName,,0,0,0,,$formattedText',
+      '$styleName,,0,0,0,,$animPrefix$formattedText',
     );
   }
 
@@ -228,7 +242,6 @@ class AssGenerator {
     required int baseFontSize,
     required int highlightFontSize,
   }) {
-    // Split words into explicit lines based on `startsNewLine`.
     final lines = <List<WordToken>>[];
     var currentLine = <WordToken>[];
     for (var i = 0; i < words.length; i++) {
@@ -243,25 +256,37 @@ class AssGenerator {
       lines.add(currentLine);
     }
 
+    final sameColor = primaryAss == highlightAss;
+
     final formattedLines = lines.map((lineWords) {
       final hasArabic =
           lineWords.any((w) => _arabicCharRegex.hasMatch(w.text));
+      final startsWithDigit = lineWords.isNotEmpty &&
+          lineWords.first.text.isNotEmpty &&
+          RegExp(r'^\d').hasMatch(lineWords.first.text);
       final renderedWords = lineWords.map((w) {
         final escaped = escapeAssText(w.text);
         if (!blockHighlighted && isWordAutoHighlighted(w.text)) {
+          if (sameColor) {
+            return '{\\fs$highlightFontSize}$escaped{\\fs$baseFontSize}';
+          }
           return '{\\c$highlightAss\\fs$highlightFontSize}$escaped'
               '{\\c$primaryAss\\fs$baseFontSize}';
         }
         return escaped;
       }).join(' ');
 
-      return hasArabic ? '\u200F$renderedWords' : renderedWords;
+      return (hasArabic || startsWithDigit)
+          ? '\u200F$renderedWords'
+          : renderedWords;
     }).toList();
 
     return formattedLines.join(r'\N');
   }
 
   static String _applyRtlHintIfArabic(String text) {
-    return _arabicCharRegex.hasMatch(text) ? '\u200F$text' : text;
+    final needsRtl =
+        _arabicCharRegex.hasMatch(text) || RegExp(r'^\d').hasMatch(text);
+    return needsRtl ? '\u200F$text' : text;
   }
 }

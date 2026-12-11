@@ -1,2 +1,4 @@
 -keep class com.antonkarpenko.ffmpegkit.** { *; }
 -dontwarn com.antonkarpenko.ffmpegkit.**
+-keep class com.devac.whisper_ggml_plus.** { *; }
+-dontwarn com.devac.whisper_ggml_plus.**

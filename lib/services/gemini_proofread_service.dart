@@ -1,47 +1,143 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:http/http.dart' as http;
 import 'package:reels_sub/models/word_token.dart';
+import 'package:reels_sub/services/egyptian_normalizer.dart';
+import 'package:reels_sub/services/settings_service.dart';
 
-/// Result of Stage 2 Egyptian Arabic proofreading via Gemini Flash.
+/// Result of Stage 2 Egyptian Arabic proofreading via Gemini.
 class GeminiProofreadResult {
   const GeminiProofreadResult({
     required this.tokens,
     required this.applied,
     this.fallbackReason,
+    this.resolvedModelId,
   });
 
   final List<WordToken> tokens;
   final bool applied;
   final String? fallbackReason;
+  final String? resolvedModelId;
 }
 
-/// Stage 2 proofreading service using Gemini 2.5 Flash JSON mode to fix
-/// Egyptian Arabic typos, colloquial phrasing, weights, and prices without
-/// ever changing word count or timestamps.
+/// Stage 2 proofreading service using Gemini JSON mode to fix Egyptian Arabic
+/// typos, colloquial phrasing, weights, and prices without ever shifting word
+/// timestamps. Supports dynamic model listing, direct inline MP3 audio context,
+/// and automatic 404 model self-healing.
 class GeminiProofreadService {
-  static final Uri _endpoint = Uri.parse(
-    'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
-  );
+  static const String _baseModelsUrl =
+      'https://generativelanguage.googleapis.com/v1beta/models';
+
+  static const int _maxInlineAudioBytes = 12 * 1024 * 1024;
 
   static const String _systemPrompt = '''
 You are an expert Egyptian Arabic (مصري عامي) Reels subtitle proofreader.
 You will receive a JSON array of indexed word tokens: [{"i": 0, "w": "..."}, ...].
+If an audio clip is also attached, listen carefully to the speaker's Egyptian Arabic words, weights, and prices to resolve noisy or misheard words.
 
 Rules:
-1. Fix Egyptian Arabic dialect typos, colloquial spelling, weights, and prices (for example: "كيلو و800", "1200 جنيه", "النهاردة", "عشان", "بلاش").
-2. STRICTLY preserve the EXACT same array length and exact index "i" for every single item.
-3. Do NOT add, merge, split, or delete any array items so word timestamps never drift.
-4. If a word is already correct, return it unchanged.
-5. Return ONLY a JSON array of objects with keys "i" (integer) and "w" (string).
+1. Fix Egyptian Arabic dialect typos, colloquial spelling, weights, and prices (for example: "كيلو بـ800", "1300 جنيه", "النهاردة", "عشان", "برضو", "5 أجواز", "وراك").
+2. Use Western digits (0123456789) for numbers and prices.
+3. STRICTLY preserve the EXACT same array length and exact index "i" for every single item.
+4. Do NOT add, merge, split, or delete any array items so word timestamps never drift.
+5. If a word is already correct, return it unchanged.
+6. Return ONLY a JSON array of objects with keys "i" (integer) and "w" (string).
 ''';
+
+  /// Queries Google AI Studio `v1beta/models` for active `generateContent`
+  /// Gemini text/multimodal models, sorted with newest Flash models first.
+  Future<List<String>> fetchAvailableModels({
+    required String apiKey,
+    http.Client? client,
+    Duration timeout = const Duration(seconds: 15),
+  }) async {
+    final trimmedKey = apiKey.trim();
+    if (trimmedKey.isEmpty) {
+      throw ArgumentError('Gemini API key is required to fetch models.');
+    }
+
+    final ownsClient = client == null;
+    final httpClient = client ?? http.Client();
+    try {
+      final response = await httpClient
+          .get(
+            Uri.parse(_baseModelsUrl),
+            headers: <String, String>{
+              'x-goog-api-key': trimmedKey,
+            },
+          )
+          .timeout(timeout);
+
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw Exception(
+          'Could not list Gemini models (HTTP ${response.statusCode}).',
+        );
+      }
+
+      final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+      final rawModels = decoded is Map ? decoded['models'] : null;
+      if (rawModels is! List) return const [];
+
+      final candidates = <String>[];
+      for (final item in rawModels) {
+        if (item is! Map) continue;
+        final rawName = (item['name'] ?? '').toString();
+        final id = rawName.startsWith('models/')
+            ? rawName.substring('models/'.length)
+            : rawName;
+        if (!id.startsWith('gemini-')) continue;
+        if (id.contains('embedding') ||
+            id.contains('-tts') ||
+            id.contains('-image') ||
+            id.contains('robotics') ||
+            id.contains('computer-use')) {
+          continue;
+        }
+        final methods = item['supportedGenerationMethods'];
+        if (methods is List && !methods.contains('generateContent')) {
+          continue;
+        }
+        candidates.add(id);
+      }
+
+      candidates.sort((a, b) {
+        final scoreA = _modelSortScore(a);
+        final scoreB = _modelSortScore(b);
+        if (scoreA != scoreB) return scoreB.compareTo(scoreA);
+        return b.compareTo(a);
+      });
+
+      return candidates;
+    } finally {
+      if (ownsClient) {
+        httpClient.close();
+      }
+    }
+  }
+
+  static int _modelSortScore(String id) {
+    var score = 0;
+    if (id.contains('flash')) score += 100;
+    if (id.contains('lite')) score += 10;
+    if (id.contains('pro')) score += 40;
+    if (id.contains('exp') || id.contains('preview')) score -= 5;
+    final verMatch = RegExp(r'gemini-(\d+(?:\.\d+)?)').firstMatch(id);
+    if (verMatch != null) {
+      final ver = double.tryParse(verMatch.group(1)!) ?? 0.0;
+      score += (ver * 20).round();
+    }
+    return score;
+  }
 
   Future<GeminiProofreadResult> proofread({
     required List<WordToken> tokens,
     required String apiKey,
+    String modelId = SettingsService.defaultGeminiModel,
+    String? audioMp3Path,
     http.Client? client,
-    Duration timeout = const Duration(seconds: 25),
+    Duration timeout = const Duration(seconds: 35),
   }) async {
     if (tokens.isEmpty) {
       return GeminiProofreadResult(tokens: tokens, applied: false);
@@ -50,9 +146,9 @@ Rules:
     final trimmedKey = apiKey.trim();
     if (trimmedKey.isEmpty) {
       return GeminiProofreadResult(
-        tokens: tokens,
+        tokens: EgyptianDialectNormalizer.normalizeTokens(tokens),
         applied: false,
-        fallbackReason: 'Gemini API key is empty; kept raw transcription.',
+        fallbackReason: 'Gemini API key is empty; applied local dialect rules.',
       );
     }
 
@@ -60,47 +156,54 @@ Rules:
     final httpClient = client ?? http.Client();
 
     try {
-      final indexedPayload = tokens
-          .map((t) => <String, dynamic>{'i': t.index, 'w': t.text})
-          .toList(growable: false);
+      final activeModel = _sanitizeModelId(modelId);
+      final userParts = await _buildUserParts(
+        tokens: tokens,
+        audioMp3Path: audioMp3Path,
+      );
 
-      final requestBody = jsonEncode(<String, dynamic>{
-        'systemInstruction': <String, dynamic>{
-          'parts': <Map<String, String>>[
-            {'text': _systemPrompt},
-          ],
-        },
-        'contents': <Map<String, dynamic>>[
-          {
-            'role': 'user',
-            'parts': <Map<String, String>>[
-              {'text': jsonEncode(indexedPayload)},
-            ],
-          },
-        ],
-        'generationConfig': <String, dynamic>{
-          'responseMimeType': 'application/json',
-          'temperature': 0.1,
-        },
-      });
+      var response = await _postGenerateContent(
+        httpClient: httpClient,
+        apiKey: trimmedKey,
+        modelId: activeModel,
+        userParts: userParts,
+        timeout: timeout,
+      );
 
-      final response = await httpClient
-          .post(
-            _endpoint,
-            headers: <String, String>{
-              'Content-Type': 'application/json',
-              'x-goog-api-key': trimmedKey,
-            },
-            body: requestBody,
-          )
-          .timeout(timeout);
+      var resolvedModel = activeModel;
+
+      // Self-heal on 404: discover available models and retry once.
+      if (response.statusCode == 404) {
+        try {
+          final available = await fetchAvailableModels(
+            apiKey: trimmedKey,
+            client: httpClient,
+          );
+          final replacement = available.firstWhere(
+            (m) => m != activeModel,
+            orElse: () => '',
+          );
+          if (replacement.isNotEmpty) {
+            resolvedModel = replacement;
+            response = await _postGenerateContent(
+              httpClient: httpClient,
+              apiKey: trimmedKey,
+              modelId: replacement,
+              userParts: userParts,
+              timeout: timeout,
+            );
+          }
+        } catch (_) {
+          // Keep original 404 response for graceful fallback below.
+        }
+      }
 
       if (response.statusCode < 200 || response.statusCode >= 300) {
         return GeminiProofreadResult(
-          tokens: tokens,
+          tokens: EgyptianDialectNormalizer.normalizeTokens(tokens),
           applied: false,
           fallbackReason:
-              'Gemini unavailable (${response.statusCode}); using raw Groq text.',
+              'Gemini unavailable (${response.statusCode}); using raw Groq + local polish.',
         );
       }
 
@@ -108,40 +211,126 @@ Rules:
       final candidateText = _extractCandidateText(envelope);
       if (candidateText == null || candidateText.trim().isEmpty) {
         return GeminiProofreadResult(
-          tokens: tokens,
+          tokens: EgyptianDialectNormalizer.normalizeTokens(tokens),
           applied: false,
-          fallbackReason: 'Gemini returned empty content; using raw Groq text.',
+          fallbackReason:
+              'Gemini returned empty content; using raw Groq + local polish.',
         );
       }
 
       final updated = applyGeminiResponse(tokens, candidateText);
       if (updated == null) {
         return GeminiProofreadResult(
-          tokens: tokens,
+          tokens: EgyptianDialectNormalizer.normalizeTokens(tokens),
           applied: false,
           fallbackReason:
               'Gemini output count mismatch; safely kept original timestamps.',
         );
       }
 
-      return GeminiProofreadResult(tokens: updated, applied: true);
+      return GeminiProofreadResult(
+        tokens: updated,
+        applied: true,
+        resolvedModelId: resolvedModel,
+      );
     } on TimeoutException {
       return GeminiProofreadResult(
-        tokens: tokens,
+        tokens: EgyptianDialectNormalizer.normalizeTokens(tokens),
         applied: false,
-        fallbackReason: 'Gemini timed out; using raw Groq text.',
+        fallbackReason: 'Gemini timed out; using raw Groq + local polish.',
       );
     } catch (_) {
       return GeminiProofreadResult(
-        tokens: tokens,
+        tokens: EgyptianDialectNormalizer.normalizeTokens(tokens),
         applied: false,
-        fallbackReason: 'Gemini proofreading skipped; using raw Groq text.',
+        fallbackReason: 'Gemini proofreading skipped; using raw Groq + local polish.',
       );
     } finally {
       if (ownsClient) {
         httpClient.close();
       }
     }
+  }
+
+  static String _sanitizeModelId(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return SettingsService.defaultGeminiModel;
+    return trimmed.startsWith('models/')
+        ? trimmed.substring('models/'.length)
+        : trimmed;
+  }
+
+  Future<List<Map<String, dynamic>>> _buildUserParts({
+    required List<WordToken> tokens,
+    required String? audioMp3Path,
+  }) async {
+    final indexedPayload = tokens
+        .map((t) => <String, dynamic>{'i': t.index, 'w': t.text})
+        .toList(growable: false);
+
+    final parts = <Map<String, dynamic>>[
+      {'text': jsonEncode(indexedPayload)},
+    ];
+
+    if (audioMp3Path != null && audioMp3Path.isNotEmpty) {
+      try {
+        final audioFile = File(audioMp3Path);
+        if (await audioFile.exists()) {
+          final size = await audioFile.length();
+          if (size > 0 && size <= _maxInlineAudioBytes) {
+            final bytes = await audioFile.readAsBytes();
+            parts.add({
+              'inlineData': {
+                'mimeType': 'audio/mpeg',
+                'data': base64Encode(bytes),
+              },
+            });
+          }
+        }
+      } catch (_) {
+        // Proceed with text-only tokens if audio file cannot be read.
+      }
+    }
+
+    return parts;
+  }
+
+  Future<http.Response> _postGenerateContent({
+    required http.Client httpClient,
+    required String apiKey,
+    required String modelId,
+    required List<Map<String, dynamic>> userParts,
+    required Duration timeout,
+  }) {
+    final endpoint = Uri.parse('$_baseModelsUrl/$modelId:generateContent');
+    final requestBody = jsonEncode(<String, dynamic>{
+      'systemInstruction': <String, dynamic>{
+        'parts': <Map<String, String>>[
+          {'text': _systemPrompt},
+        ],
+      },
+      'contents': <Map<String, dynamic>>[
+        {
+          'role': 'user',
+          'parts': userParts,
+        },
+      ],
+      'generationConfig': <String, dynamic>{
+        'responseMimeType': 'application/json',
+        'temperature': 0.1,
+      },
+    });
+
+    return httpClient
+        .post(
+          endpoint,
+          headers: <String, String>{
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
+          },
+          body: requestBody,
+        )
+        .timeout(timeout);
   }
 
   static String? _extractCandidateText(dynamic envelope) {
@@ -202,9 +391,10 @@ Rules:
         return null;
       }
       final trimmed = candidate.trim();
-      result.add(
-        token.copyWith(text: trimmed.isEmpty ? token.text : trimmed),
-      );
+      final normalized = trimmed.isEmpty
+          ? token.text
+          : EgyptianDialectNormalizer.normalizeWordText(trimmed);
+      result.add(token.copyWith(text: normalized));
     }
 
     return result;

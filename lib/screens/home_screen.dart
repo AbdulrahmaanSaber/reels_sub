@@ -64,6 +64,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     final settings = ref.watch(settingsProvider);
+    final downloaded =
+        ref.watch(editorProvider.select((s) => s.downloadedModels));
+    final offlineReady = downloaded.contains(settings.offlineModel);
 
     return Scaffold(
       appBar: AppBar(
@@ -73,7 +76,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         ),
         actions: [
           IconButton(
-            tooltip: 'Settings',
+            tooltip: 'Engine & Model Settings',
             icon: const Icon(Icons.settings),
             onPressed: _openSettings,
           ),
@@ -124,7 +127,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     ),
                     const SizedBox(height: 8),
                     const Text(
-                      'Groq Whisper exact word timestamps + Gemini Flash dialect polish + local FFmpeg & libass burn-in.',
+                      'Switch freely between Online (Groq + Gemini) and 100% Offline On-Device Whisper with local FFmpeg burn-in.',
                       textAlign: TextAlign.center,
                       style: TextStyle(fontSize: 13, color: Colors.white60),
                     ),
@@ -134,20 +137,29 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       runSpacing: 8,
                       alignment: WrapAlignment.center,
                       children: [
-                        _StatusPill(
-                          label: settings.hasGroqKey
-                              ? 'Groq Key Ready'
-                              : 'Groq Key Missing',
-                          ok: settings.hasGroqKey,
-                        ),
-                        _StatusPill(
-                          label: settings.hasGeminiKey &&
-                                  settings.geminiAutoFixEnabled
-                              ? 'Gemini Auto-Fix On'
-                              : 'Gemini Optional',
-                          ok: settings.hasGeminiKey &&
-                              settings.geminiAutoFixEnabled,
-                        ),
+                        if (settings.isOffline)
+                          _StatusPill(
+                            label: offlineReady
+                                ? 'Offline: ${settings.offlineModel.displayName} Ready'
+                                : 'Offline: Download ${settings.offlineModel.displayName}',
+                            ok: offlineReady,
+                          )
+                        else ...[
+                          _StatusPill(
+                            label: settings.hasGroqKey
+                                ? 'Online: Groq Ready'
+                                : 'Online: Groq Key Missing',
+                            ok: settings.hasGroqKey,
+                          ),
+                          _StatusPill(
+                            label: settings.hasGeminiKey &&
+                                    settings.geminiAutoFixEnabled
+                                ? 'Gemini (${settings.geminiModel})'
+                                : 'Gemini Optional',
+                            ok: settings.hasGeminiKey &&
+                                settings.geminiAutoFixEnabled,
+                          ),
+                        ],
                       ],
                     ),
                   ],
@@ -177,8 +189,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               const SizedBox(height: 12),
               TextButton.icon(
                 onPressed: _openSettings,
-                icon: const Icon(Icons.vpn_key_outlined, size: 18),
-                label: const Text('Configure Groq & Gemini API Keys'),
+                icon: const Icon(Icons.tune, size: 18),
+                label: Text(
+                  settings.isOffline
+                      ? 'Manage Offline Whisper Models / Switch Mode'
+                      : 'Configure Online APIs or Switch to Offline Mode',
+                ),
               ),
               const Spacer(),
             ],
