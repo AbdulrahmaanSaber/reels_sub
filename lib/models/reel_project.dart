@@ -170,6 +170,7 @@ class ReelProject {
       map['style'] ??= const SubtitleStyleConfig().toJson();
       map['videoFilter'] ??= const VideoFilterConfig().toJson();
       map['exportConfig'] ??= const ExportConfig().toJson();
+      map['updatedAtMs'] ??= map['createdAtMs'];
     }
     return map;
   }

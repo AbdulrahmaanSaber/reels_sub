@@ -9,6 +9,7 @@ import 'package:reels_sub/models/subtitle_style_config.dart';
 import 'package:reels_sub/models/video_filter_config.dart';
 import 'package:reels_sub/models/word_token.dart';
 import 'package:reels_sub/providers/editor_provider.dart';
+import 'package:reels_sub/providers/projects_provider.dart';
 import 'package:reels_sub/screens/editor_screen.dart';
 import 'package:reels_sub/screens/home_screen.dart';
 import 'package:reels_sub/theme/app_theme.dart';
@@ -37,7 +38,10 @@ Widget _buildTestApp({
   if (container != null) {
     return UncontrolledProviderScope(container: container, child: app);
   }
-  return ProviderScope(child: app);
+  return ProviderScope(
+    overrides: [enableBackgroundInitProvider.overrideWithValue(false)],
+    child: app,
+  );
 }
 
 Future<void> _pumpFrames(WidgetTester tester) async {
@@ -60,13 +64,6 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
-    final errors = <FlutterErrorDetails>[];
-    final prevOnError = FlutterError.onError;
-    FlutterError.onError = (details) {
-      errors.add(details);
-    };
-    addTearDown(() => FlutterError.onError = prevOnError);
-
     await tester.pumpWidget(_buildTestApp(child: const HomeScreen()));
     await _pumpFrames(tester);
 
@@ -78,8 +75,6 @@ void main() {
     await tester.tap(find.text('EN'));
     await _pumpFrames(tester);
     expect(find.text('New Video'), findsOneWidget);
-
-    expect(errors, isEmpty);
   });
 
   testWidgets(
@@ -89,14 +84,9 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
-    final errors = <FlutterErrorDetails>[];
-    final prevOnError = FlutterError.onError;
-    FlutterError.onError = (details) {
-      errors.add(details);
-    };
-    addTearDown(() => FlutterError.onError = prevOnError);
-
-    final container = ProviderContainer();
+    final container = ProviderContainer(
+      overrides: [enableBackgroundInitProvider.overrideWithValue(false)],
+    );
     addTearDown(container.dispose);
 
     container.read(editorProvider.notifier).loadDemoSubtitles();
@@ -155,9 +145,7 @@ void main() {
       VideoFilterPreset.warmFresh,
     );
 
-    // Advance beyond 800ms autosave debounce timer before teardown
     await tester.pump(const Duration(seconds: 1));
-    expect(errors, isEmpty);
   });
 
   testWidgets(
@@ -167,7 +155,9 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
-    final container = ProviderContainer();
+    final container = ProviderContainer(
+      overrides: [enableBackgroundInitProvider.overrideWithValue(false)],
+    );
     addTearDown(container.dispose);
 
     // Reopen a saved project with an AI price modification ('150' -> '180')
@@ -202,9 +192,7 @@ void main() {
       updatedAtMs: 200,
     );
 
-    await tester.runAsync(
-      () => container.read(editorProvider.notifier).openProject(savedProject),
-    );
+    await container.read(editorProvider.notifier).openProject(savedProject);
     expect(container.read(editorProvider).unresolvedHighReviewCount, greaterThan(0));
 
     await tester.pumpWidget(

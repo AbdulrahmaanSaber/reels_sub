@@ -368,7 +368,7 @@ class EditorNotifier extends Notifier<EditorState> {
   final SttService _sttService = SttService();
   final GeminiProofreadService _geminiService = GeminiProofreadService();
   final LocalWhisperService _localWhisperService = LocalWhisperService();
-  final ProjectStorageService _projectStorage = ProjectStorageService();
+  ProjectStorageService get _projectStorage => ref.read(projectStorageProvider);
   final EditorHistory _history = EditorHistory();
 
   Timer? _elapsedTimer;
@@ -377,6 +377,7 @@ class EditorNotifier extends Notifier<EditorState> {
 
   @override
   EditorState build() {
+    final storage = _projectStorage;
     ref.onDispose(() {
       _elapsedTimer?.cancel();
       final hadPendingSave = _autoSaveTimer?.isActive ?? false;
@@ -387,18 +388,17 @@ class EditorNotifier extends Notifier<EditorState> {
             final snapshot = state.toReelProject(
               nowMs: DateTime.now().millisecondsSinceEpoch,
             );
-            unawaited(_projectStorage.saveProject(snapshot).catchError((_) {}));
+            unawaited(storage.saveProject(snapshot).catchError((_) {}));
           }
         } catch (_) {}
       }
     });
-    Future.microtask(() async {
-      try {
-        await ensureFontsReady();
-      } catch (_) {}
-      await refreshDownloadedModels();
-      await _projectStorage.cleanupStaleTempFiles();
-    });
+    if (ref.read(enableBackgroundInitProvider)) {
+      Future.microtask(() async {
+        await refreshDownloadedModels();
+        await storage.cleanupStaleTempFiles();
+      });
+    }
     return const EditorState();
   }
 
@@ -673,7 +673,6 @@ class EditorNotifier extends Notifier<EditorState> {
   /// Opens a saved [ReelProject] without requiring retranscription.
   Future<void> openProject(ReelProject project) async {
     await flushAutoSave();
-    await ensureFontsReady();
     _history.clear();
 
     final dictEntries = ref.read(dictionaryProvider).entries;

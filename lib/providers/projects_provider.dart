@@ -24,13 +24,22 @@ class ProjectsState {
   }
 }
 
+final projectStorageProvider = Provider<ProjectStorageService>(
+  (ref) => ProjectStorageService(),
+);
+
+final enableBackgroundInitProvider = Provider<bool>((ref) => true);
+
 class ProjectsNotifier extends Notifier<ProjectsState> {
-  final ProjectStorageService _storage = ProjectStorageService();
+  ProjectStorageService get _storage => ref.read(projectStorageProvider);
 
   ProjectStorageService get storage => _storage;
 
   @override
   ProjectsState build() {
+    if (!ref.read(enableBackgroundInitProvider)) {
+      return const ProjectsState(isLoading: false);
+    }
     Future.microtask(refresh);
     return const ProjectsState(isLoading: true);
   }
