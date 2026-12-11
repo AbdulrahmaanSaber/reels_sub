@@ -33,7 +33,7 @@ class GeminiProofreadResult {
 /// Stage 2 proofreading service using Gemini JSON mode to fix Egyptian Arabic
 /// typos, colloquial phrasing, weights, and prices without ever shifting word
 /// timestamps. Supports dynamic model listing, direct inline MP3 audio context,
-/// and automatic 404 model self-healing.
+/// minimal-thinking latency tuning, and automatic 404/503/429 failover.
 class GeminiProofreadService {
   static const String _baseModelsUrl =
       'https://generativelanguage.googleapis.com/v1beta/models';
@@ -46,16 +46,17 @@ You will receive a JSON array of indexed word tokens: [{"i": 0, "w": "..."}, ...
 If an audio clip is also attached, listen carefully to the speaker's Egyptian Arabic words, weights, and prices to resolve noisy or misheard words.
 
 Rules:
-1. Fix Egyptian Arabic dialect typos, colloquial spelling, weights, and prices (for example: "كيلو بـ800", "1300 جنيه", "النهاردة", "عشان", "برضو", "5 أجواز", "وراك").
+1. Fix Egyptian Arabic dialect typos, misheard colloquial words, weights, and prices (for example: "كيلو بـ800", "1300 جنيه", "النهاردة", "عشان", "برضو", "5 أجواز", "وراك", "فراخ بيضا", "ما شاء الله", "جامبو").
 2. Use Western digits (0123456789) for numbers and prices.
-3. STRICTLY preserve the EXACT same array length and exact index "i" for every single item.
-4. Do NOT add, merge, split, or delete any array items so word timestamps never drift.
-5. If a word is already correct, return it unchanged.
-6. Return ONLY a JSON array of objects with keys "i" (integer) and "w" (string).
+3. STRICTLY keep EVERY item aligned to the exact same spoken word at index "i" — NEVER shift subsequent words to earlier or later indices!
+4. Preserve the EXACT same array length and exact index "i" for every single item.
+5. NEVER use underscores (_). If a single slot needs two short words (like "ما شاء"), separate them with a normal space.
+6. If a word is already correct, return it unchanged.
+7. Return ONLY a JSON array of objects with keys "i" (integer) and "w" (string).
 ''';
 
   /// Queries Google AI Studio `v1beta/models` for active `generateContent`
-  /// Gemini text/multimodal models, sorted with newest Flash models first.
+  /// Gemini text/multimodal models, sorted with fast Flash-Lite models first.
   Future<List<String>> fetchAvailableModels({
     required String apiKey,
     http.Client? client,
@@ -100,7 +101,10 @@ Rules:
             id.contains('-tts') ||
             id.contains('-image') ||
             id.contains('robotics') ||
-            id.contains('computer-use')) {
+            id.contains('computer-use') ||
+            id.contains('nano-banana') ||
+            id.contains('transcribe') ||
+            id.contains('customtools')) {
           continue;
         }
         final methods = item['supportedGenerationMethods'];
@@ -126,15 +130,19 @@ Rules:
   }
 
   static int _modelSortScore(String id) {
+    if (id == SettingsService.defaultGeminiModel) return 1000;
     var score = 0;
-    if (id.contains('flash')) score += 100;
-    if (id.contains('lite')) score += 10;
-    if (id.contains('pro')) score += 40;
-    if (id.contains('exp') || id.contains('preview')) score -= 5;
+    if (id.contains('flash')) score += 120;
+    if (id.contains('lite')) score += 60;
+    if (id.contains('3.5') || id.contains('3.6')) score += 40;
+    if (id.contains('gemini-4-')) score -= 60; // Often preview/congested
+    if (id.contains('pro')) score -= 30;
+    if (id.contains('exp') || id.contains('preview')) score -= 15;
+    if (id.contains('latest')) score += 10;
     final verMatch = RegExp(r'gemini-(\d+(?:\.\d+)?)').firstMatch(id);
     if (verMatch != null) {
       final ver = double.tryParse(verMatch.group(1)!) ?? 0.0;
-      score += (ver * 20).round();
+      score += (ver * 12).round();
     }
     return score;
   }
@@ -145,7 +153,7 @@ Rules:
     String modelId = SettingsService.defaultGeminiModel,
     String? audioMp3Path,
     http.Client? client,
-    Duration timeout = const Duration(seconds: 60),
+    Duration timeout = const Duration(seconds: 45),
   }) async {
     if (tokens.isEmpty) {
       return GeminiProofreadResult(tokens: tokens, applied: false);
@@ -172,75 +180,112 @@ Rules:
       );
       final hadInlineAudio = userParts.length > 1;
       var retriedTextOnly = false;
-
-      var response = await _postGenerateContent(
-        httpClient: httpClient,
-        apiKey: trimmedKey,
-        modelId: activeModel,
-        userParts: userParts,
-        timeout: timeout,
-      );
-
       var resolvedModel = activeModel;
 
-      // Retry without responseSchema if the selected model rejects structured schema (HTTP 400).
-      if (response.statusCode == 400) {
-        response = await _postGenerateContent(
+      http.Response? response;
+      var timedOut = false;
+
+      try {
+        response = await _executeModelRequest(
           httpClient: httpClient,
           apiKey: trimmedKey,
           modelId: activeModel,
           userParts: userParts,
           timeout: timeout,
-          includeSchema: false,
         );
+      } on TimeoutException {
+        timedOut = true;
       }
 
-      // Self-heal on 404: discover available models and retry once.
-      if (response.statusCode == 404) {
+      // Self-heal on HTTP 404: query live model list and retry top replacement.
+      if (!timedOut && response != null && response.statusCode == 404) {
+        String replacement = '';
         try {
           final available = await fetchAvailableModels(
             apiKey: trimmedKey,
             client: httpClient,
           );
-          final replacement = available.firstWhere(
+          replacement = available.firstWhere(
             (m) => m != activeModel,
             orElse: () => '',
           );
-          if (replacement.isNotEmpty) {
-            resolvedModel = replacement;
-            activeModel = replacement;
-            response = await _postGenerateContent(
+        } catch (_) {
+          // Fall back to default model if live list call fails.
+        }
+        if (replacement.isEmpty &&
+            activeModel != SettingsService.defaultGeminiModel) {
+          replacement = SettingsService.defaultGeminiModel;
+        }
+        if (replacement.isNotEmpty) {
+          resolvedModel = replacement;
+          activeModel = replacement;
+          try {
+            response = await _executeModelRequest(
               httpClient: httpClient,
               apiKey: trimmedKey,
               modelId: replacement,
               userParts: userParts,
               timeout: timeout,
             );
-            if (response.statusCode == 400) {
-              response = await _postGenerateContent(
-                httpClient: httpClient,
-                apiKey: trimmedKey,
-                modelId: replacement,
-                userParts: userParts,
-                timeout: timeout,
-                includeSchema: false,
-              );
-            }
+          } on TimeoutException {
+            timedOut = true;
+            response = null;
           }
-        } catch (_) {
-          // Keep original 404 response for graceful fallback below.
         }
       }
 
-      // Smart 429 fallback: inline MP3 consumes large audio token quotas; retry
-      // once with lightweight text-only tokens when 429 hits with audio attached.
+      // Auto-failover to fast default (gemini-3.5-flash-lite) if an overloaded
+      // or heavy model returns 503, times out, or returns empty content.
+      final needsFastFailover = activeModel != SettingsService.defaultGeminiModel &&
+          (timedOut ||
+              response == null ||
+              response.statusCode == 503 ||
+              (response.statusCode >= 200 &&
+                  response.statusCode < 300 &&
+                  (_extractCandidateText(
+                            jsonDecode(utf8.decode(response.bodyBytes)),
+                          ) ??
+                          '')
+                      .trim()
+                      .isEmpty));
+
+      if (needsFastFailover) {
+        resolvedModel = SettingsService.defaultGeminiModel;
+        activeModel = SettingsService.defaultGeminiModel;
+        timedOut = false;
+        try {
+          response = await _executeModelRequest(
+            httpClient: httpClient,
+            apiKey: trimmedKey,
+            modelId: activeModel,
+            userParts: userParts,
+            timeout: timeout,
+          );
+        } on TimeoutException {
+          timedOut = true;
+          response = null;
+        }
+      }
+
+      if (timedOut || response == null) {
+        stopwatch.stop();
+        return GeminiProofreadResult(
+          tokens: EgyptianDialectNormalizer.normalizeTokens(tokens),
+          applied: false,
+          fallbackReason: 'Gemini timed out; using raw Groq + local polish.',
+          durationSeconds: stopwatch.elapsedMilliseconds / 1000.0,
+        );
+      }
+
+      // Smart 429 fallback: inline MP3 consumes audio token quota; retry once
+      // with lightweight text-only tokens when 429 hits with audio attached.
       if (response.statusCode == 429 && hadInlineAudio) {
         retriedTextOnly = true;
         final textOnlyParts = await _buildUserParts(
           tokens: tokens,
           audioMp3Path: null,
         );
-        response = await _postGenerateContent(
+        response = await _executeModelRequest(
           httpClient: httpClient,
           apiKey: trimmedKey,
           modelId: activeModel,
@@ -316,7 +361,8 @@ Rules:
       return GeminiProofreadResult(
         tokens: EgyptianDialectNormalizer.normalizeTokens(tokens),
         applied: false,
-        fallbackReason: 'Gemini proofreading skipped; using raw Groq + local polish.',
+        fallbackReason:
+            'Gemini proofreading skipped; using raw Groq + local polish.',
         errorDetail: e.toString(),
         durationSeconds: stopwatch.elapsedMilliseconds / 1000.0,
       );
@@ -325,6 +371,50 @@ Rules:
         httpClient.close();
       }
     }
+  }
+
+  Future<http.Response> _executeModelRequest({
+    required http.Client httpClient,
+    required String apiKey,
+    required String modelId,
+    required List<Map<String, dynamic>> userParts,
+    required Duration timeout,
+  }) async {
+    var response = await _postGenerateContent(
+      httpClient: httpClient,
+      apiKey: apiKey,
+      modelId: modelId,
+      userParts: userParts,
+      timeout: timeout,
+      includeSchema: true,
+      includeMinimalThinking: true,
+    );
+
+    if (response.statusCode == 400) {
+      response = await _postGenerateContent(
+        httpClient: httpClient,
+        apiKey: apiKey,
+        modelId: modelId,
+        userParts: userParts,
+        timeout: timeout,
+        includeSchema: true,
+        includeMinimalThinking: false,
+      );
+    }
+
+    if (response.statusCode == 400) {
+      response = await _postGenerateContent(
+        httpClient: httpClient,
+        apiKey: apiKey,
+        modelId: modelId,
+        userParts: userParts,
+        timeout: timeout,
+        includeSchema: false,
+        includeMinimalThinking: false,
+      );
+    }
+
+    return response;
   }
 
   static String _sanitizeModelId(String raw) {
@@ -377,12 +467,17 @@ Rules:
     required List<Map<String, dynamic>> userParts,
     required Duration timeout,
     bool includeSchema = true,
+    bool includeMinimalThinking = true,
   }) {
     final endpoint = Uri.parse('$_baseModelsUrl/$modelId:generateContent');
     final generationConfig = <String, dynamic>{
       'responseMimeType': 'application/json',
       'temperature': 0.1,
-      'maxOutputTokens': 8192,
+      'maxOutputTokens': 16384,
+      if (includeMinimalThinking)
+        'thinkingConfig': <String, dynamic>{
+          'thinkingLevel': 'MINIMAL',
+        },
       if (includeSchema)
         'responseSchema': <String, dynamic>{
           'type': 'ARRAY',
@@ -485,7 +580,7 @@ Rules:
       if (rawIndex != idx || !validIndices.contains(idx)) continue;
       final rawWord = item['w'];
       if (rawWord is! String) continue;
-      final trimmed = rawWord.trim();
+      final trimmed = rawWord.replaceAll('_', ' ').trim();
       if (trimmed.isEmpty) continue;
       correctedByIndex[idx] = trimmed;
     }

@@ -23,7 +23,12 @@ class SettingsService {
   static const String _keyGeminiSendAudio = 'gemini_send_audio';
   static const String _keyOfflineModel = 'offline_whisper_model';
 
-  static const String defaultGeminiModel = 'gemini-2.5-flash-lite';
+  static const String defaultGeminiModel = 'gemini-3.5-flash-lite';
+
+  static const Set<String> _retiredGeminiModels = {
+    'gemini-2.5-flash',
+    'gemini-2.5-flash-lite',
+  };
 
   Future<
       ({
@@ -36,12 +41,19 @@ class SettingsService {
         String offlineModelId,
       })> load() async {
     final prefs = await SharedPreferences.getInstance();
+    final storedModel = prefs.getString(_keyGeminiModel)?.trim();
+    final safeModel = (storedModel == null ||
+            storedModel.isEmpty ||
+            _retiredGeminiModels.contains(storedModel))
+        ? defaultGeminiModel
+        : storedModel;
+
     return (
       mode: TranscriptionMode.fromName(prefs.getString(_keyMode)),
       groqApiKey: prefs.getString(_keyGroqApiKey) ?? '',
       geminiApiKey: prefs.getString(_keyGeminiApiKey) ?? '',
       geminiAutoFixEnabled: prefs.getBool(_keyGeminiAutoFix) ?? true,
-      geminiModel: prefs.getString(_keyGeminiModel) ?? defaultGeminiModel,
+      geminiModel: safeModel,
       geminiSendAudio: prefs.getBool(_keyGeminiSendAudio) ?? true,
       offlineModelId:
           prefs.getString(_keyOfflineModel) ?? OfflineWhisperModel.largeV3TurboQ5.id,

@@ -379,4 +379,102 @@ void main() {
     expect(diffs[1].before, '١٢٠٠');
     expect(diffs[1].after, '1200');
   });
+
+  test('proofread fails over from 503/empty overloaded model to gemini-3.5-flash-lite', () async {
+    final mockClient = MockClient((request) async {
+      if (request.url.path.contains('/gemini-4-hydrogen:generateContent')) {
+        return http.Response('{"error":{"code":503,"message":"High demand"}}', 503);
+      }
+      if (request.url.path.contains('/gemini-3.5-flash-lite:generateContent')) {
+        final payload = {
+          'candidates': [
+            {
+              'content': {
+                'parts': [
+                  {
+                    'text': jsonEncode([
+                      {'i': 0, 'w': 'كيلو'},
+                      {'i': 1, 'w': 'و800'},
+                      {'i': 2, 'w': '1200'},
+                      {'i': 3, 'w': 'جنيه'},
+                    ]),
+                  },
+                ],
+              },
+            },
+          ],
+        };
+        return http.Response.bytes(
+          utf8.encode(jsonEncode(payload)),
+          200,
+          headers: const {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      return http.Response('unexpected', 500);
+    });
+
+    final service = GeminiProofreadService();
+    final result = await service.proofread(
+      tokens: rawTokens,
+      apiKey: 'test-gemini-key',
+      modelId: 'gemini-4-hydrogen',
+      client: mockClient,
+    );
+
+    expect(result.applied, isTrue);
+    expect(result.resolvedModelId, 'gemini-3.5-flash-lite');
+    expect(result.tokens[0].text, 'كيلو');
+  });
+
+  test('proofread retries without thinkingConfig on HTTP 400 and cleans underscores', () async {
+    var attempt = 0;
+    final mockClient = MockClient((request) async {
+      attempt++;
+      final body = jsonDecode(request.body) as Map<String, dynamic>;
+      final genCfg = body['generationConfig'] as Map<String, dynamic>;
+      if (attempt == 1) {
+        expect(genCfg.containsKey('thinkingConfig'), isTrue);
+        return http.Response(
+          '{"error":{"code":400,"message":"Thinking level MINIMAL is not supported"}}',
+          400,
+        );
+      }
+      expect(genCfg.containsKey('thinkingConfig'), isFalse);
+      final payload = {
+        'candidates': [
+          {
+            'content': {
+              'parts': [
+                {
+                  'text': jsonEncode([
+                    {'i': 0, 'w': 'ما_شاء'},
+                    {'i': 1, 'w': 'و800'},
+                    {'i': 2, 'w': '1200'},
+                    {'i': 3, 'w': 'جنيه'},
+                  ]),
+                },
+              ],
+            },
+          },
+        ],
+      };
+      return http.Response.bytes(
+        utf8.encode(jsonEncode(payload)),
+        200,
+        headers: const {'content-type': 'application/json; charset=utf-8'},
+      );
+    });
+
+    final service = GeminiProofreadService();
+    final result = await service.proofread(
+      tokens: rawTokens,
+      apiKey: 'test-gemini-key',
+      modelId: 'gemini-3.7-flash',
+      client: mockClient,
+    );
+
+    expect(attempt, 2);
+    expect(result.applied, isTrue);
+    expect(result.tokens[0].text, 'ما شاء');
+  });
 }
