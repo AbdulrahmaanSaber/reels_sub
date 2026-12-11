@@ -124,6 +124,18 @@ class SettingsNotifier extends Notifier<AppSettings> {
       offlineModelId: state.offlineModelId,
     );
   }
+
+  Future<void> updateOfflineModel(OfflineWhisperModel model) async {
+    await saveSettings(
+      mode: state.mode,
+      groqApiKey: state.groqApiKey,
+      geminiApiKey: state.geminiApiKey,
+      geminiAutoFixEnabled: state.geminiAutoFixEnabled,
+      geminiModel: state.geminiModel,
+      geminiSendAudio: state.geminiSendAudio,
+      offlineModelId: model.id,
+    );
+  }
 }
 
 final settingsProvider = NotifierProvider<SettingsNotifier, AppSettings>(

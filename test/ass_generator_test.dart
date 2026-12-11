@@ -112,7 +112,7 @@ void main() {
       videoHeight: 1920,
     );
     expect(karaokeAss, contains(r'\fscx75\fscy75\t(0,80,\fscx112\fscy112)'));
-    expect(karaokeAss, contains(r'\c&H000000FF&'));
+    expect(karaokeAss, contains(r'\c&H000000FF\fs'));
 
     final boxAss = AssGenerator.generateAss(
       blocks: blocks,
