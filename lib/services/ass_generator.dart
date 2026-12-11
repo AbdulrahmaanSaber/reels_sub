@@ -18,6 +18,10 @@ class AssGenerator {
       RegExp(r'\d+|[٠-٩]+|جنيه|كيلو|أجواز|عرض|خصم|بلاش|بدل');
 
   static final RegExp _arabicCharRegex = RegExp(r'[\u0600-\u06FF]');
+  static final RegExp _latinStartRegex = RegExp(r'^[A-Za-z]');
+  static final RegExp _leadingLatinRunRegex = RegExp(
+    r'^([A-Za-z][A-Za-z0-9_+@#.:%\-]*)(\s+)(.*)$',
+  );
 
   static const String _defaultPopAnimTag =
       r'{\fscx95\fscy95\t(0,60,\fscx100\fscy100)}';
@@ -729,8 +733,13 @@ class AssGenerator {
       final startsWithDigit = lineEntries.isNotEmpty &&
           lineEntries.first.token.text.isNotEmpty &&
           RegExp(r'^[\d٠-٩]').hasMatch(lineEntries.first.token.text);
+      final startsWithLatin = lineEntries.isNotEmpty &&
+          _latinStartRegex.hasMatch(lineEntries.first.token.text);
 
+      var posInLine = 0;
       final renderedWords = lineEntries.map((entry) {
+        final isFirstInLine = posInLine == 0;
+        posInLine++;
         final w = entry.token;
         final next = entry.globalIndex + 1 < words.length
             ? words[entry.globalIndex + 1].text
@@ -738,6 +747,9 @@ class AssGenerator {
         final converted =
             EgyptianDialectNormalizer.convertNumerals(w.text, numeralStyle);
         final escaped = escapeAssText(converted);
+        final safeWord = (hasArabic && startsWithLatin && isFirstInLine)
+            ? '\u2066$escaped\u2069'
+            : escaped;
         final shouldHighlight = !blockHighlighted &&
             SmartHighlightService.shouldHighlightWord(
               w,
@@ -747,14 +759,17 @@ class AssGenerator {
             );
         if (shouldHighlight) {
           if (sameColor) {
-            return '{\\fs$highlightFontSize}$escaped{\\fs$baseFontSize}';
+            return '{\\fs$highlightFontSize}$safeWord{\\fs$baseFontSize}';
           }
-          return '{\\c$highlightAss\\fs$highlightFontSize}$escaped'
+          return '{\\c$highlightAss\\fs$highlightFontSize}$safeWord'
               '{\\c$primaryAss\\fs$baseFontSize}';
         }
-        return escaped;
+        return safeWord;
       }).join(' ');
 
+      if (hasArabic && startsWithLatin) {
+        return '\u2067$renderedWords\u2069';
+      }
       return (hasArabic || startsWithDigit)
           ? '\u200F$renderedWords'
           : renderedWords;
@@ -781,36 +796,64 @@ class AssGenerator {
       final startsWithDigit = lineEntries.isNotEmpty &&
           lineEntries.first.token.text.isNotEmpty &&
           RegExp(r'^[\d٠-٩]').hasMatch(lineEntries.first.token.text);
+      final startsWithLatin = lineEntries.isNotEmpty &&
+          _latinStartRegex.hasMatch(lineEntries.first.token.text);
 
+      var posInLine = 0;
       final renderedWords = lineEntries.map((entry) {
+        final isFirstInLine = posInLine == 0;
+        posInLine++;
         final converted = EgyptianDialectNormalizer.convertNumerals(
           entry.token.text,
           numeralStyle,
         );
         final escaped = escapeAssText(converted);
+        final safeWord = (hasArabic && startsWithLatin && isFirstInLine)
+            ? '\u2066$escaped\u2069'
+            : escaped;
         if (entry.globalIndex == activeIndex) {
           if (dimInactive) {
-            return '{\\alpha&H00&\\c$highlightAss\\fs$activeFontSize}$escaped'
+            return '{\\alpha&H00&\\c$highlightAss\\fs$activeFontSize}$safeWord'
                 '{\\alpha&H$inactiveAlphaHex&\\c$primaryAss\\fs$baseFontSize}';
           }
-          return '{\\c$highlightAss\\fs$activeFontSize}$escaped'
+          return '{\\c$highlightAss\\fs$activeFontSize}$safeWord'
               '{\\c$primaryAss\\fs$baseFontSize}';
         }
-        return escaped;
+        return safeWord;
       }).join(' ');
 
-      final lineBody = dimInactive
-          ? '{\\alpha&H$inactiveAlphaHex&\\c$primaryAss}$renderedWords'
-          : renderedWords;
-      return (hasArabic || startsWithDigit) ? '\u200F$lineBody' : lineBody;
+      final wrappedWords = (hasArabic && startsWithLatin)
+          ? '\u2067$renderedWords\u2069'
+          : ((hasArabic || startsWithDigit)
+              ? '\u200F$renderedWords'
+              : renderedWords);
+
+      return dimInactive
+          ? '{\\alpha&H$inactiveAlphaHex&\\c$primaryAss}$wrappedWords'
+          : wrappedWords;
     }).toList();
 
     return formattedLines.join(r'\N');
   }
 
+  /// Applies safe RTL directional framing. When an Arabic line starts with Latin
+  /// ASCII letters (e.g., `POV: لما...`), wraps with Unicode RLI+LRI isolates
+  /// (`\u2067\u2066...\u2069...\u2069`) rather than raw RLM (`\u200F`) so
+  /// libass/HarfBuzz does not corrupt leading Latin glyphs.
   static String _applyRtlHintIfArabic(String text) {
-    final needsRtl =
-        _arabicCharRegex.hasMatch(text) || RegExp(r'^[\d٠-٩]').hasMatch(text);
-    return needsRtl ? '\u200F$text' : text;
+    if (_arabicCharRegex.hasMatch(text)) {
+      final m = _leadingLatinRunRegex.firstMatch(text);
+      if (m != null) {
+        return '\u2067\u2066${m.group(1)}\u2069${m.group(2)}${m.group(3)}\u2069';
+      }
+      if (_latinStartRegex.hasMatch(text)) {
+        return '\u2067\u2066$text\u2069\u2069';
+      }
+      return '\u200F$text';
+    }
+    if (RegExp(r'^[\d٠-٩]').hasMatch(text)) {
+      return '\u200F$text';
+    }
+    return text;
   }
 }

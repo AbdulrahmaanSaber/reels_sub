@@ -218,7 +218,7 @@ void main() {
     );
 
     expect(ass, contains(r'\alpha&H8C&'));
-    expect(ass, contains(r'\c&H00008CFF&')); // #FF8C00 in ASS BGR
+    expect(ass, contains(r'\c&H00008CFF\fs')); // #FF8C00 in ASS BGR
     expect(ass, contains(r'\alpha&H00&'));
   });
 
@@ -258,7 +258,31 @@ void main() {
     expect(ass, contains('1300'));
     expect(ass, contains('Dialogue: 0,'));
     expect(ass, contains('Dialogue: 1,0:00:00.00,0:00:03.50,'));
-    expect(ass, contains('POV: لما تلاقي عروض فراخ بالسعر ده'));
+    expect(ass, contains('\u2067\u2066POV:\u2069 لما تلاقي عروض فراخ بالسعر ده\u2069'));
+    expect(ass, isNot(contains('\u200FPOV:')));
+  });
+
+  test('leading Latin word inside Arabic caption line uses RLI/LRI isolate instead of RLM', () {
+    const blocks = [
+      CaptionBlock(
+        id: 'b_mix',
+        words: [
+          WordToken(index: 0, text: 'Fresh', start: 0.0, end: 0.4),
+          WordToken(index: 1, text: 'عرض', start: 0.4, end: 0.8),
+          WordToken(index: 2, text: 'اليوم', start: 0.8, end: 1.2),
+        ],
+      ),
+    ];
+
+    final ass = AssGenerator.generateAss(
+      blocks: blocks,
+      style: const SubtitleStyleConfig(templateType: TemplateType.fullBlock),
+      videoWidth: 1080,
+      videoHeight: 1920,
+    );
+
+    expect(ass, contains('\u2067\u2066Fresh\u2069'));
+    expect(ass, isNot(contains('\u200FFresh')));
   });
 
   test('generateSrt produces valid SRT cues preserving line breaks and numeral style', () {

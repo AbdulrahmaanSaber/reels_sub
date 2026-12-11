@@ -106,7 +106,7 @@ class OverlayLayer {
       startSeconds: 0.0,
       endSeconds: entireVideo ? null : durationSeconds,
       posX: 0.5,
-      posY: 0.17,
+      posY: 0.21,
       fontSize: 54.0,
       font: font,
       textColorArgb: textColorArgb,
@@ -161,9 +161,9 @@ class OverlayLayer {
 
   factory OverlayLayer.logoWatermark({
     required String imagePath,
-    double posX = 0.82,
-    double posY = 0.11,
-    double scale = 0.18,
+    double posX = 0.85,
+    double posY = 0.09,
+    double scale = 0.14,
     double opacity = 0.90,
   }) {
     return OverlayLayer(

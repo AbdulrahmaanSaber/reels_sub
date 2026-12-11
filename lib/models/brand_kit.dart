@@ -28,9 +28,9 @@ class BrandKit {
     this.vocabulary = const [],
     this.defaultResolution = ExportResolution.p1080,
     this.isDefault = false,
-    this.watermarkPosX = 0.82,
-    this.watermarkPosY = 0.11,
-    this.watermarkScale = 0.18,
+    this.watermarkPosX = 0.85,
+    this.watermarkPosY = 0.09,
+    this.watermarkScale = 0.14,
     this.watermarkOpacity = 0.90,
   });
 
@@ -181,9 +181,9 @@ class BrandKit {
       defaultResolution:
           ExportResolution.fromName(json['defaultResolution']?.toString()),
       isDefault: json['isDefault'] as bool? ?? false,
-      watermarkPosX: (json['watermarkPosX'] as num?)?.toDouble() ?? 0.82,
-      watermarkPosY: (json['watermarkPosY'] as num?)?.toDouble() ?? 0.11,
-      watermarkScale: (json['watermarkScale'] as num?)?.toDouble() ?? 0.18,
+      watermarkPosX: (json['watermarkPosX'] as num?)?.toDouble() ?? 0.85,
+      watermarkPosY: (json['watermarkPosY'] as num?)?.toDouble() ?? 0.09,
+      watermarkScale: (json['watermarkScale'] as num?)?.toDouble() ?? 0.14,
       watermarkOpacity: (json['watermarkOpacity'] as num?)?.toDouble() ?? 0.90,
     );
   }
