@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show SynchronousFuture;
 import 'package:flutter/material.dart';
 
 /// Complete bilingual (Egyptian-friendly Arabic + English) localization catalog.

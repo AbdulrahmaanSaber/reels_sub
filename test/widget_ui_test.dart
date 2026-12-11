@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:reels_sub/l10n/app_localizations.dart';
 import 'package:reels_sub/models/caption_block.dart';
 import 'package:reels_sub/models/reel_project.dart';
+import 'package:reels_sub/models/subtitle_style_config.dart';
 import 'package:reels_sub/models/video_filter_config.dart';
 import 'package:reels_sub/models/word_token.dart';
 import 'package:reels_sub/providers/editor_provider.dart';
@@ -110,8 +111,16 @@ void main() {
     await tester.tap(find.text('عروض الشارع والمحلات'));
     await tester.pumpAndSettle();
     expect(
-      container.read(editorProvider).style.appliedPresetId,
-      'orange_sticker_pop',
+      container.read(editorProvider).selectedCommercialTemplateId,
+      'street_offers',
+    );
+    expect(
+      container.read(editorProvider).style.font,
+      SubtitleFont.lalezar,
+    );
+    expect(
+      container.read(editorProvider).style.textColorArgb,
+      0xFFFF7A00,
     );
     expect(
       container.read(editorProvider).videoFilter.preset,

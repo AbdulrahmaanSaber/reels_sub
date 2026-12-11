@@ -244,7 +244,9 @@ void main() {
       final streetOffers = CommercialTemplate.fromId('street_offers');
       expect(streetOffers, isNotNull);
       final styled = streetOffers!.applyToStyle(const SubtitleStyleConfig());
-      expect(styled.appliedPresetId, 'orange_sticker_pop');
+      expect(styled.font, SubtitleFont.lalezar);
+      expect(styled.textColorArgb, 0xFFFF7A00);
+      expect(styled.enableRotation, isTrue);
 
       const zeroFilter = VideoFilterConfig(
         preset: VideoFilterPreset.vibrantShop,
@@ -269,6 +271,7 @@ void main() {
         metadata: const VideoMetadata(
           width: 1080,
           height: 1920,
+          rotation: 0,
           durationSeconds: 15.0,
         ),
       );
