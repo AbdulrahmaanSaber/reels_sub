@@ -38,7 +38,8 @@ class EditorScreen extends ConsumerStatefulWidget {
   ConsumerState<EditorScreen> createState() => _EditorScreenState();
 }
 
-class _EditorScreenState extends ConsumerState<EditorScreen> {
+class _EditorScreenState extends ConsumerState<EditorScreen>
+    with WidgetsBindingObserver {
   VideoPlayerController? _controller;
   final ValueNotifier<double> _positionNotifier = ValueNotifier<double>(0.0);
   final ValueNotifier<bool> _isPlayingNotifier = ValueNotifier<bool>(false);
@@ -51,6 +52,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _initPlayer();
     if (widget.autoOpenExport) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -59,22 +61,61 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
     }
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState appState) {
+    if (appState == AppLifecycleState.inactive ||
+        appState == AppLifecycleState.paused ||
+        appState == AppLifecycleState.detached) {
+      ref.read(editorProvider.notifier).flushAutoSave();
+    }
+  }
+
   Future<void> _initPlayer() async {
     final videoPath = ref.read(editorProvider).videoPath;
     if (videoPath == null || videoPath.isEmpty) return;
 
     _loadedVideoPath = videoPath;
-    final controller = VideoPlayerController.file(File(videoPath));
-    _controller = controller;
-    await controller.initialize();
-    await controller.setLooping(true);
-    controller.addListener(_onPlayerTick);
+    final prev = _controller;
+    if (prev != null) {
+      prev.removeListener(_onPlayerTick);
+      _controller = null;
+      await prev.dispose();
+    }
 
-    if (!mounted) return;
-    setState(() {
-      _isInitialized = true;
-      _durationSeconds = controller.value.duration.inMilliseconds / 1000.0;
-    });
+    final file = File(videoPath);
+    if (!await file.exists()) {
+      if (mounted) {
+        setState(() {
+          _isInitialized = false;
+          _durationSeconds = 0.0;
+        });
+      }
+      return;
+    }
+
+    try {
+      final controller = VideoPlayerController.file(file);
+      _controller = controller;
+      await controller.initialize();
+      await controller.setLooping(true);
+      controller.addListener(_onPlayerTick);
+
+      if (!mounted) {
+        controller.removeListener(_onPlayerTick);
+        await controller.dispose();
+        return;
+      }
+      setState(() {
+        _isInitialized = true;
+        _durationSeconds = controller.value.duration.inMilliseconds / 1000.0;
+      });
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _isInitialized = false;
+        });
+      }
+    }
   }
 
   void _onPlayerTick() {
@@ -98,6 +139,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _controller?.removeListener(_onPlayerTick);
     _controller?.dispose();
     _positionNotifier.dispose();

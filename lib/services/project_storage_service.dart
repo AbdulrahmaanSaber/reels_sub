@@ -44,13 +44,26 @@ class ProjectStorageService {
     return '${dir.path}/$projectId.json';
   }
 
-  /// Writes [project] atomically using a `.tmp` sibling + rename.
+  static int _tmpCounter = 0;
+
+  /// Writes [project] atomically using a unique `.tmp` sibling + rename so
+  /// concurrent saves for the same project never race on the same temp file.
   Future<void> saveProject(ReelProject project) async {
     final targetPath = await projectFilePath(project.id);
-    final tmpFile = File('$targetPath.tmp');
+    final unique = '${DateTime.now().microsecondsSinceEpoch}_${_tmpCounter++}';
+    final tmpFile = File('$targetPath.$unique.tmp');
     final encoded = jsonEncode(project.toJson());
-    await tmpFile.writeAsString(encoded, encoding: utf8, flush: true);
-    await tmpFile.rename(targetPath);
+    try {
+      await tmpFile.writeAsString(encoded, encoding: utf8, flush: true);
+      await tmpFile.rename(targetPath);
+    } catch (_) {
+      if (await tmpFile.exists()) {
+        try {
+          await tmpFile.delete();
+        } catch (_) {}
+      }
+      rethrow;
+    }
   }
 
   Future<ReelProject?> loadProject(String projectId) async {
@@ -144,8 +157,20 @@ class ProjectStorageService {
     return File(project.videoPath).exists();
   }
 
-  /// Removes orphaned `reelssub_*` temp files older than 24 hours.
+  /// Removes orphaned `reelssub_*` temp files older than 24 hours and any
+  /// stale `*.tmp` staging files in the projects directory.
   Future<void> cleanupStaleTempFiles() async {
+    try {
+      final projDir = await _projectsDir();
+      await for (final entity in projDir.list()) {
+        if (entity is File && entity.path.endsWith('.tmp')) {
+          try {
+            await entity.delete();
+          } catch (_) {}
+        }
+      }
+    } catch (_) {}
+    if (_rootDirProvider != null) return;
     try {
       final tempDir = await getTemporaryDirectory();
       final cutoff = DateTime.now().subtract(const Duration(hours: 24));

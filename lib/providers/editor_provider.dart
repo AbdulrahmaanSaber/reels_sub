@@ -379,10 +379,23 @@ class EditorNotifier extends Notifier<EditorState> {
   EditorState build() {
     ref.onDispose(() {
       _elapsedTimer?.cancel();
+      final hadPendingSave = _autoSaveTimer?.isActive ?? false;
       _autoSaveTimer?.cancel();
+      if (hadPendingSave) {
+        try {
+          if (state.projectId != null && state.videoPath != null) {
+            final snapshot = state.toReelProject(
+              nowMs: DateTime.now().millisecondsSinceEpoch,
+            );
+            unawaited(_projectStorage.saveProject(snapshot).catchError((_) {}));
+          }
+        } catch (_) {}
+      }
     });
     Future.microtask(() async {
-      await ensureFontsReady();
+      try {
+        await ensureFontsReady();
+      } catch (_) {}
       await refreshDownloadedModels();
       await _projectStorage.cleanupStaleTempFiles();
     });
@@ -391,9 +404,13 @@ class EditorNotifier extends Notifier<EditorState> {
 
   Future<String> ensureFontsReady() async {
     if (state.fontsDir != null) return state.fontsDir!;
-    final dir = await _fontService.ensureFontsExtracted();
-    state = state.copyWith(fontsDir: dir);
-    return dir;
+    try {
+      final dir = await _fontService.ensureFontsExtracted();
+      state = state.copyWith(fontsDir: dir);
+      return dir;
+    } catch (_) {
+      return '';
+    }
   }
 
   Future<void> refreshDownloadedModels() async {
@@ -521,6 +538,7 @@ class EditorNotifier extends Notifier<EditorState> {
     String path, {
     BrandKit? defaultBrandKit,
   }) async {
+    await flushAutoSave();
     await ensureFontsReady();
     _history.clear();
     final now = DateTime.now().millisecondsSinceEpoch;
@@ -654,6 +672,7 @@ class EditorNotifier extends Notifier<EditorState> {
 
   /// Opens a saved [ReelProject] without requiring retranscription.
   Future<void> openProject(ReelProject project) async {
+    await flushAutoSave();
     await ensureFontsReady();
     _history.clear();
 
@@ -1840,13 +1859,17 @@ class EditorNotifier extends Notifier<EditorState> {
       final format = preview5sOnly
           ? ExportFormat.burnedMp4
           : state.exportConfig.format;
+      final safeRawName = state.projectName
+          .replaceAll(RegExp(r'[/\\:*?"<>|\s]+'), '_')
+          .replaceAll(RegExp(r'^_+|_+$'), '');
+      final safeBaseName = safeRawName.isEmpty ? 'ReelsSub' : safeRawName;
 
       if (format == ExportFormat.srtOnly) {
         final srtContent = AssGenerator.generateSrt(
           state.blocks,
           numeralStyle: state.style.numeralStyle,
         );
-        final srtOut = '${docsDir.path}/${state.projectName}_$stamp.srt';
+        final srtOut = '${docsDir.path}/${safeBaseName}_$stamp.srt';
         await File(srtOut).writeAsString(srtContent, encoding: utf8, flush: true);
         state = state.copyWith(
           isExporting: false,
@@ -1867,7 +1890,7 @@ class EditorNotifier extends Notifier<EditorState> {
       );
 
       if (format == ExportFormat.assOnly) {
-        final assOut = '${docsDir.path}/${state.projectName}_$stamp.ass';
+        final assOut = '${docsDir.path}/${safeBaseName}_$stamp.ass';
         await File(assOut).writeAsString(assContent, encoding: utf8, flush: true);
         state = state.copyWith(
           isExporting: false,
@@ -1886,22 +1909,26 @@ class EditorNotifier extends Notifier<EditorState> {
           .where((o) => o.isVisible && o.type == OverlayType.logoWatermark)
           .toList(growable: false);
 
-      await _ffmpegService.burnSubtitles(
-        inputVideoPath: videoPath,
-        assFilePath: assPath,
-        fontsDir: fontsDir,
-        outputVideoPath: outputPath,
-        totalDurationSeconds: duration,
-        videoFilter: state.videoFilter,
-        logoOverlays: logoOverlays,
-        exportConfig: state.exportConfig,
-        metadata: state.videoMetadata,
-        previewStartSeconds: preview5sOnly ? previewStartSeconds : null,
-        previewDurationSeconds: preview5sOnly ? 5.0 : null,
-        onProgress: (p) {
-          state = state.copyWith(exportProgress: p);
-        },
-      );
+      try {
+        await _ffmpegService.burnSubtitles(
+          inputVideoPath: videoPath,
+          assFilePath: assPath,
+          fontsDir: fontsDir,
+          outputVideoPath: outputPath,
+          totalDurationSeconds: duration,
+          videoFilter: state.videoFilter,
+          logoOverlays: logoOverlays,
+          exportConfig: state.exportConfig,
+          metadata: state.videoMetadata,
+          previewStartSeconds: preview5sOnly ? previewStartSeconds : null,
+          previewDurationSeconds: preview5sOnly ? 5.0 : null,
+          onProgress: (p) {
+            state = state.copyWith(exportProgress: p);
+          },
+        );
+      } finally {
+        await _safeDeleteFile(assPath);
+      }
 
       var gallerySaved = false;
       if (!preview5sOnly) {
