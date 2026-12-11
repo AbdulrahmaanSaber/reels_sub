@@ -200,4 +200,97 @@ void main() {
     expect(result.fallbackReason, contains('429'));
     expect(result.tokens.length, rawTokens.length);
   });
+
+  test('proofread performs index-safe partial merge when Gemini omits 1 of 4 indices', () async {
+    final mockClient = MockClient((_) async {
+      final partialPayload = {
+        'candidates': [
+          {
+            'content': {
+              'parts': [
+                {
+                  'text': jsonEncode([
+                    {'i': 0, 'w': 'كيلو'},
+                    {'i': 1, 'w': 'و800'},
+                    {'i': 3, 'w': 'جنيه'},
+                    {'i': 99, 'w': 'extra'},
+                  ]),
+                },
+              ],
+            },
+          },
+        ],
+      };
+      return http.Response.bytes(
+        utf8.encode(jsonEncode(partialPayload)),
+        200,
+        headers: const {'content-type': 'application/json; charset=utf-8'},
+      );
+    });
+
+    final service = GeminiProofreadService();
+    final result = await service.proofread(
+      tokens: rawTokens,
+      apiKey: 'test-gemini-key',
+      client: mockClient,
+    );
+
+    expect(result.applied, isTrue);
+    expect(result.tokens.length, rawTokens.length);
+    expect(result.tokens[0].text, 'كيلو');
+    expect(result.tokens[1].text, 'و800');
+    expect(result.tokens[1].startsNewLine, isTrue);
+    // Index 2 was omitted by Gemini, so it retains locally normalized '1200'.
+    expect(result.tokens[2].text, '1200');
+    expect(result.tokens[3].text, 'جنيه');
+    for (var i = 0; i < rawTokens.length; i++) {
+      expect(result.tokens[i].start, rawTokens[i].start);
+      expect(result.tokens[i].end, rawTokens[i].end);
+    }
+  });
+
+  test('proofread ignores thought parts and extracts final non-thought JSON part', () async {
+    final mockClient = MockClient((_) async {
+      final thinkingPayload = {
+        'candidates': [
+          {
+            'content': {
+              'parts': [
+                {
+                  'thought': true,
+                  'text': 'Let me check Egyptian dialect spelling carefully.',
+                },
+                {
+                  'text': jsonEncode([
+                    {'i': 0, 'w': 'كيلو'},
+                    {'i': 1, 'w': 'و800'},
+                    {'i': 2, 'w': '1200'},
+                    {'i': 3, 'w': 'جنيه'},
+                  ]),
+                },
+              ],
+            },
+          },
+        ],
+      };
+      return http.Response.bytes(
+        utf8.encode(jsonEncode(thinkingPayload)),
+        200,
+        headers: const {'content-type': 'application/json; charset=utf-8'},
+      );
+    });
+
+    final service = GeminiProofreadService();
+    final result = await service.proofread(
+      tokens: rawTokens,
+      apiKey: 'test-gemini-key',
+      client: mockClient,
+    );
+
+    expect(result.applied, isTrue);
+    expect(result.tokens[0].text, 'كيلو');
+    expect(result.tokens[1].text, 'و800');
+    expect(result.tokens[2].text, '1200');
+    expect(result.tokens[3].text, 'جنيه');
+  });
 }

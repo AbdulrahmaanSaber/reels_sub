@@ -146,7 +146,8 @@ class LocalWhisperService {
         language: 'ar',
         splitOnWord: true,
         threads: threads,
-        vadMode: WhisperVadMode.auto,
+        vadMode: WhisperVadMode.disabled,
+        vadModelPath: '',
         noFallback: false,
       ),
     );

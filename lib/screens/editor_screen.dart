@@ -156,70 +156,98 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
       length: 3,
       child: Scaffold(
         appBar: AppBar(
+          leadingWidth: 44,
           titleSpacing: 0,
-          title: InkWell(
-            borderRadius: BorderRadius.circular(20),
-            onTap: () => showDialog<void>(
-              context: context,
-              builder: (_) => const SettingsDialog(),
-            ),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-              decoration: BoxDecoration(
-                color: settings.isOffline
-                    ? const Color(0xFF00E676).withValues(alpha: 0.15)
-                    : const Color(0xFF7C5CFF).withValues(alpha: 0.2),
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(
-                  color: settings.isOffline
-                      ? const Color(0xFF00E676)
-                      : const Color(0xFF7C5CFF),
-                ),
+          title: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(20),
+              onTap: () => showDialog<void>(
+                context: context,
+                builder: (_) => const SettingsDialog(),
               ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    settings.isOffline ? Icons.offline_bolt : Icons.cloud_done,
-                    size: 14,
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: settings.isOffline
+                      ? const Color(0xFF00E676).withValues(alpha: 0.15)
+                      : const Color(0xFF7C5CFF).withValues(alpha: 0.2),
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(
                     color: settings.isOffline
                         ? const Color(0xFF00E676)
-                        : const Color(0xFFA78BFA),
+                        : const Color(0xFF7C5CFF),
                   ),
-                  const SizedBox(width: 5),
-                  Text(
-                    settings.isOffline ? 'Offline' : 'Online',
-                    style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.bold,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      settings.isOffline ? Icons.offline_bolt : Icons.cloud_done,
+                      size: 13,
+                      color: settings.isOffline
+                          ? const Color(0xFF00E676)
+                          : const Color(0xFFA78BFA),
                     ),
-                  ),
-                ],
+                    const SizedBox(width: 4),
+                    Text(
+                      settings.isOffline ? 'Offline' : 'Online',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
           actions: [
             FilledButton.tonalIcon(
+              style: FilledButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                minimumSize: const Size(0, 34),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                visualDensity: VisualDensity.compact,
+                textStyle: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
               onPressed:
                   state.isTranscribing ? null : notifier.runTranscriptionPipeline,
               icon: state.isTranscribing
                   ? const SizedBox(
-                      width: 14,
-                      height: 14,
+                      width: 13,
+                      height: 13,
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
-                  : const Icon(Icons.mic, size: 17),
+                  : const Icon(Icons.mic, size: 15),
               label: Text(state.blocks.isEmpty ? 'Transcribe' : 'Re-STT'),
             ),
             const SizedBox(width: 6),
             FilledButton.icon(
+              style: FilledButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                minimumSize: const Size(0, 34),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                visualDensity: VisualDensity.compact,
+                textStyle: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
               onPressed: state.blocks.isEmpty || state.isExporting
                   ? null
                   : _startExport,
-              icon: const Icon(Icons.movie_creation_outlined, size: 17),
+              icon: const Icon(Icons.movie_creation_outlined, size: 15),
               label: const Text('Export'),
             ),
             PopupMenuButton<String>(
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
               onSelected: (value) {
                 switch (value) {
                   case 'demo':

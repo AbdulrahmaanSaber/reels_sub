@@ -137,7 +137,7 @@ Rules:
     String modelId = SettingsService.defaultGeminiModel,
     String? audioMp3Path,
     http.Client? client,
-    Duration timeout = const Duration(seconds: 35),
+    Duration timeout = const Duration(seconds: 60),
   }) async {
     if (tokens.isEmpty) {
       return GeminiProofreadResult(tokens: tokens, applied: false);
@@ -172,6 +172,18 @@ Rules:
 
       var resolvedModel = activeModel;
 
+      // Retry without responseSchema if the selected model rejects structured schema (HTTP 400).
+      if (response.statusCode == 400) {
+        response = await _postGenerateContent(
+          httpClient: httpClient,
+          apiKey: trimmedKey,
+          modelId: activeModel,
+          userParts: userParts,
+          timeout: timeout,
+          includeSchema: false,
+        );
+      }
+
       // Self-heal on 404: discover available models and retry once.
       if (response.statusCode == 404) {
         try {
@@ -192,6 +204,16 @@ Rules:
               userParts: userParts,
               timeout: timeout,
             );
+            if (response.statusCode == 400) {
+              response = await _postGenerateContent(
+                httpClient: httpClient,
+                apiKey: trimmedKey,
+                modelId: replacement,
+                userParts: userParts,
+                timeout: timeout,
+                includeSchema: false,
+              );
+            }
           }
         } catch (_) {
           // Keep original 404 response for graceful fallback below.
@@ -301,8 +323,26 @@ Rules:
     required String modelId,
     required List<Map<String, dynamic>> userParts,
     required Duration timeout,
+    bool includeSchema = true,
   }) {
     final endpoint = Uri.parse('$_baseModelsUrl/$modelId:generateContent');
+    final generationConfig = <String, dynamic>{
+      'responseMimeType': 'application/json',
+      'temperature': 0.1,
+      'maxOutputTokens': 8192,
+      if (includeSchema)
+        'responseSchema': <String, dynamic>{
+          'type': 'ARRAY',
+          'items': <String, dynamic>{
+            'type': 'OBJECT',
+            'properties': <String, dynamic>{
+              'i': <String, dynamic>{'type': 'INTEGER'},
+              'w': <String, dynamic>{'type': 'STRING'},
+            },
+            'required': <String>['i', 'w'],
+          },
+        },
+    };
     final requestBody = jsonEncode(<String, dynamic>{
       'systemInstruction': <String, dynamic>{
         'parts': <Map<String, String>>[
@@ -315,10 +355,7 @@ Rules:
           'parts': userParts,
         },
       ],
-      'generationConfig': <String, dynamic>{
-        'responseMimeType': 'application/json',
-        'temperature': 0.1,
-      },
+      'generationConfig': generationConfig,
     });
 
     return httpClient
@@ -343,61 +380,88 @@ Rules:
     if (content is! Map) return null;
     final parts = content['parts'];
     if (parts is! List || parts.isEmpty) return null;
-    final part0 = parts.first;
-    if (part0 is! Map) return null;
-    return part0['text']?.toString();
+
+    String? fallbackText;
+    String? nonThoughtText;
+    for (final part in parts) {
+      if (part is! Map) continue;
+      final rawText = part['text'];
+      if (rawText is! String || rawText.trim().isEmpty) continue;
+      fallbackText = rawText;
+      if (part['thought'] != true) {
+        nonThoughtText = rawText;
+      }
+    }
+    return nonThoughtText ?? fallbackText;
   }
 
-  /// Validates that Gemini returned an array of exact length `original.length`
-  /// with matching indices `i` and maps corrected `"w"` values back onto
-  /// [original] without altering timestamps or line-break flags.
+  /// Validates that Gemini returned an index-mapped JSON array covering at least
+  /// 70% of [original] tokens and merges corrected `"w"` values back onto
+  /// [original] by index `i` without altering timestamps or line-break flags.
+  /// Any omitted indices safely retain locally normalized original text.
   /// Returns `null` if validation fails.
   static List<WordToken>? applyGeminiResponse(
     List<WordToken> original,
     String responseText,
   ) {
+    if (original.isEmpty) return original;
+
     final cleaned = _stripMarkdownCodeFences(responseText.trim());
-    dynamic decoded;
-    try {
-      decoded = jsonDecode(cleaned);
-    } catch (_) {
+    dynamic decoded = _tryDecodeJsonList(cleaned);
+    if (decoded == null) {
+      final firstBracket = cleaned.indexOf('[');
+      final lastBracket = cleaned.lastIndexOf(']');
+      if (firstBracket != -1 && lastBracket > firstBracket) {
+        decoded = _tryDecodeJsonList(
+          cleaned.substring(firstBracket, lastBracket + 1),
+        );
+      }
+    }
+
+    if (decoded is! List || decoded.isEmpty) {
       return null;
     }
 
-    if (decoded is! List || decoded.length != original.length) {
-      return null;
-    }
-
+    final validIndices = <int>{for (final t in original) t.index};
     final correctedByIndex = <int, String>{};
     for (final item in decoded) {
-      if (item is! Map) return null;
+      if (item is! Map) continue;
       final rawIndex = item['i'];
-      if (rawIndex is! num) return null;
+      if (rawIndex is! num) continue;
       final idx = rawIndex.toInt();
-      if (rawIndex != idx) return null;
+      if (rawIndex != idx || !validIndices.contains(idx)) continue;
       final rawWord = item['w'];
-      if (rawWord is! String) return null;
-      correctedByIndex[idx] = rawWord;
+      if (rawWord is! String) continue;
+      final trimmed = rawWord.trim();
+      if (trimmed.isEmpty) continue;
+      correctedByIndex[idx] = trimmed;
     }
 
-    if (correctedByIndex.length != original.length) {
+    // Require at least 70% index coverage so truncated/corrupt responses still
+    // trigger fallback, while minor single-word omissions merge cleanly.
+    if (correctedByIndex.length * 10 < original.length * 7) {
       return null;
     }
 
     final result = <WordToken>[];
     for (final token in original) {
       final candidate = correctedByIndex[token.index];
-      if (candidate == null) {
-        return null;
-      }
-      final trimmed = candidate.trim();
-      final normalized = trimmed.isEmpty
-          ? token.text
-          : EgyptianDialectNormalizer.normalizeWordText(trimmed);
+      final normalized = candidate == null
+          ? EgyptianDialectNormalizer.normalizeWordText(token.text)
+          : EgyptianDialectNormalizer.normalizeWordText(candidate);
       result.add(token.copyWith(text: normalized));
     }
 
     return result;
+  }
+
+  static List<dynamic>? _tryDecodeJsonList(String source) {
+    try {
+      final decoded = jsonDecode(source);
+      return decoded is List ? decoded : null;
+    } catch (_) {
+      return null;
+    }
   }
 
   static String _stripMarkdownCodeFences(String text) {
