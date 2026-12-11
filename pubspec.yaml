@@ -1,13 +1,15 @@
 name: reels_sub
-description: Arabic (Egyptian dialect) Reels subtitle editor and local FFmpeg+libass burner.
+description: Egyptian Arabic commercial Reels subtitle & brand creator with local FFmpeg+libass burn-in.
 publish_to: 'none'
-version: 1.0.0+1
+version: 2.0.0+2
 
 environment:
   sdk: ^3.10.0
 
 dependencies:
   flutter:
+    sdk: flutter
+  flutter_localizations:
     sdk: flutter
   flutter_riverpod: ^3.5.0
   video_player: ^2.14.1
@@ -41,4 +43,16 @@ flutter:
     - family: Alexandria
       fonts:
         - asset: assets/fonts/Alexandria-Bold.ttf
+          weight: 700
+    - family: Lalezar
+      fonts:
+        - asset: assets/fonts/Lalezar-Regular.ttf
+          weight: 400
+    - family: Aref Ruqaa
+      fonts:
+        - asset: assets/fonts/ArefRuqaa-Bold.ttf
+          weight: 700
+    - family: IBM Plex Sans Arabic
+      fonts:
+        - asset: assets/fonts/IBMPlexSansArabic-Bold.ttf
           weight: 700
