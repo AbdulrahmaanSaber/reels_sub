@@ -1,16 +1,21 @@
+import 'package:reels_sub/models/canonical_render_spec.dart';
 import 'package:reels_sub/models/caption_block.dart';
+import 'package:reels_sub/models/overlay_layer.dart';
 import 'package:reels_sub/models/subtitle_style_config.dart';
 import 'package:reels_sub/models/word_token.dart';
+import 'package:reels_sub/services/egyptian_normalizer.dart';
+import 'package:reels_sub/services/smart_highlight_service.dart';
 
-/// Pure Dart engine that generates UTF-8 Advanced SubStation Alpha (`.ass`)
-/// files with RTL shaping hints, custom `\N` line breaks, 6 viral templates,
-/// 6 smooth entrance animations, and Egyptian Arabic keyword auto-highlighting.
+/// Canonical Advanced SubStation Alpha (`.ass`) & `.srt` subtitle engine with
+/// RTL shaping hints, custom `\N` line breaks, 6 display modes, 6 animations,
+/// deterministic sticker rotation, emphasis levels, and independent text
+/// overlay layers (Opening Hooks, Promo Badges, Shop Contact bars).
 class AssGenerator {
   const AssGenerator._();
 
   /// Matches numbers and common Egyptian Reels promotional/measurement keywords.
   static final RegExp highlightRegex =
-      RegExp(r'\d+|جنيه|كيلو|أجواز|عرض|خصم|بلاش|بدل');
+      RegExp(r'\d+|[٠-٩]+|جنيه|كيلو|أجواز|عرض|خصم|بلاش|بدل');
 
   static final RegExp _arabicCharRegex = RegExp(r'[\u0600-\u06FF]');
 
@@ -40,6 +45,12 @@ class AssGenerator {
     return '&H${hex(assAlpha)}${hex(b)}${hex(g)}${hex(r)}';
   }
 
+  /// Returns ASS `&HAA&` transparency byte from [opacity] in `[0.0, 1.0]`.
+  static String opacityToAssAlphaHex(double opacity) {
+    final assAlpha = ((1.0 - opacity.clamp(0.05, 1.0)) * 255).round();
+    return assAlpha.toRadixString(16).padLeft(2, '0').toUpperCase();
+  }
+
   /// Formats [seconds] into ASS timestamp `H:MM:SS.cc`.
   static String formatAssTimestamp(double seconds) {
     final safeSeconds = seconds < 0 ? 0.0 : seconds;
@@ -55,6 +66,47 @@ class AssGenerator {
         '${sec.toString().padLeft(2, '0')}.${cs.toString().padLeft(2, '0')}';
   }
 
+  static String formatSrtTimestamp(double seconds) {
+    final safeSeconds = seconds < 0 ? 0.0 : seconds;
+    final totalMs = (safeSeconds * 1000).round();
+    final ms = totalMs % 1000;
+    final totalSec = totalMs ~/ 1000;
+    final sec = totalSec % 60;
+    final totalMin = totalSec ~/ 60;
+    final min = totalMin % 60;
+    final hr = totalMin ~/ 60;
+
+    return '${hr.toString().padLeft(2, '0')}:'
+        '${min.toString().padLeft(2, '0')}:'
+        '${sec.toString().padLeft(2, '0')},'
+        '${ms.toString().padLeft(3, '0')}';
+  }
+
+  /// Generates a standalone UTF-8 `.srt` subtitle file from [blocks].
+  static String generateSrt(
+    List<CaptionBlock> blocks, {
+    NumeralStyle numeralStyle = NumeralStyle.western,
+  }) {
+    final buf = StringBuffer();
+    var cueIndex = 1;
+    for (final block in blocks) {
+      if (block.words.isEmpty) continue;
+      final start = formatSrtTimestamp(block.start);
+      final end = formatSrtTimestamp(
+        block.end > block.start ? block.end : block.start + 0.3,
+      );
+      final text = EgyptianDialectNormalizer.convertNumerals(
+        block.editableText,
+        numeralStyle,
+      );
+      buf.writeln(cueIndex++);
+      buf.writeln('$start --> $end');
+      buf.writeln(text);
+      buf.writeln('');
+    }
+    return buf.toString();
+  }
+
   /// Escapes ASS special characters (`\`, `{`, `}`) inside user text.
   static String escapeAssText(String text) {
     return text
@@ -63,56 +115,108 @@ class AssGenerator {
         .replaceAll('}', r'\}');
   }
 
-  /// Returns the ASS override tag string for [animation].
+  /// Returns ASS override tags for entrance animation, optional deterministic
+  /// tilt [rotationDeg], and explicit `\pos(x,y)` when horizontal alignment shifts.
   static String animationTag(
     CaptionAnimation animation, {
     bool highlighted = false,
     int playResX = 1080,
     int playResY = 1920,
     int marginV = 380,
+    int? posX,
+    double rotationDeg = 0.0,
   }) {
-    switch (animation) {
-      case CaptionAnimation.pop:
-        return highlighted ? _highlightPopAnimTag : _defaultPopAnimTag;
-      case CaptionAnimation.bounce:
-        return _bounceAnimTag;
-      case CaptionAnimation.fade:
-        return _fadeAnimTag;
-      case CaptionAnimation.slideUp:
-        final cx = playResX ~/ 2;
-        final targetY = playResY - marginV;
-        final startY = targetY + 38;
-        return '{\\move($cx,$startY,$cx,$targetY,0,140)\\fad(100,0)}';
-      case CaptionAnimation.zoomIn:
-        return _zoomInAnimTag;
-      case CaptionAnimation.none:
-        return '';
+    final needsExplicitPos = posX != null && posX != playResX ~/ 2;
+    final targetX = posX ?? (playResX ~/ 2);
+    final targetY = playResY - marginV;
+
+    final baseBody = switch (animation) {
+      CaptionAnimation.pop =>
+        highlighted ? _highlightPopAnimTag : _defaultPopAnimTag,
+      CaptionAnimation.bounce => _bounceAnimTag,
+      CaptionAnimation.fade => _fadeAnimTag,
+      CaptionAnimation.slideUp =>
+        '{\\move($targetX,${targetY + 38},$targetX,$targetY,0,140)\\fad(100,0)}',
+      CaptionAnimation.zoomIn => _zoomInAnimTag,
+      CaptionAnimation.none => '',
+    };
+
+    final extraTags = StringBuffer();
+    if (needsExplicitPos && animation != CaptionAnimation.slideUp) {
+      extraTags.write('\\pos($targetX,$targetY)');
     }
+    if (rotationDeg.abs() >= 0.05) {
+      // ASS \frz rotates counter-clockwise; negate to match Flutter clockwise degrees.
+      extraTags.write('\\frz${(-rotationDeg).toStringAsFixed(1)}');
+    }
+
+    if (extraTags.isEmpty) {
+      return baseBody;
+    }
+    if (baseBody.isEmpty) {
+      return '{${extraTags.toString()}}';
+    }
+    // Merge extra static tags neatly inside the leading brace block.
+    return '{${extraTags.toString()}${baseBody.substring(1)}';
   }
 
   /// Generates a complete `.ass` document adapting `PlayResX`/`PlayResY` to
   /// vertical (`1080x1920`) or horizontal (`1920x1080`) video orientation.
+  /// Renders speech captions on Layer 0 and text [overlays] on Layer 1.
   static String generateAss({
     required List<CaptionBlock> blocks,
     required SubtitleStyleConfig style,
     required int videoWidth,
     required int videoHeight,
+    List<OverlayLayer> overlays = const [],
+    double videoDurationSeconds = 0.0,
   }) {
-    final isVertical = videoHeight >= videoWidth;
-    final playResX = isVertical ? 1080 : 1920;
-    final playResY = isVertical ? 1920 : 1080;
+    final res = CanonicalRenderSpec.resolutionForVideo(
+      videoWidth: videoWidth,
+      videoHeight: videoHeight,
+    );
+    final playResX = res.playResX;
+    final playResY = res.playResY;
 
     final primaryAss = argbToAssColor(style.textColorArgb);
     final outlineAss = argbToAssColor(style.outlineColorArgb);
     final highlightAss = argbToAssColor(style.highlightColorArgb);
     final boxAss = argbToAssColor(style.boxColorArgb);
+    final inactiveAss = argbToAssColor(style.inactiveColorArgb);
+    final inactiveAlphaHex = opacityToAssAlphaHex(style.inactiveOpacity);
 
     final baseFontSize = style.fontSize.round();
-    final highlightFontSize = (style.fontSize * 1.24).round();
-    final activeKaraokeFontSize = (style.fontSize * 1.16).round();
+    final activeMultiplier = CanonicalRenderSpec.activeScaleForEmphasis(
+      style.emphasisLevel,
+      isActiveWordMode: style.templateType == TemplateType.karaokeHighlight ||
+          style.templateType == TemplateType.boxHighlight ||
+          style.templateType == TemplateType.focusFade,
+    );
+    final highlightFontSize = (style.fontSize *
+            CanonicalRenderSpec.activeScaleForEmphasis(
+              style.emphasisLevel,
+              isActiveWordMode: false,
+            ))
+        .round();
+    final activeKaraokeFontSize = (style.fontSize * activeMultiplier).round();
     final baseOutline = style.outlineThickness.toStringAsFixed(1);
     final highlightOutline = (style.outlineThickness + 2.0).toStringAsFixed(1);
+    final baseShadow = style.shadowDepth.toStringAsFixed(1);
+    final highlightShadow =
+        (style.shadowDepth > 0 ? style.shadowDepth + 1.0 : 0.0)
+            .toStringAsFixed(1);
     final marginV = style.marginV.clamp(20, playResY - 60);
+    final pos = CanonicalRenderSpec.canonicalPosition(
+      playResX: playResX,
+      playResY: playResY,
+      style: style,
+    );
+
+    final assAlignment = switch (style.alignment) {
+      CaptionAlignment.left => 1,
+      CaptionAlignment.center => 2,
+      CaptionAlignment.right => 3,
+    };
 
     final buf = StringBuffer();
 
@@ -141,23 +245,41 @@ class AssGenerator {
       buf.writeln(
         'Style: Default,${style.font.fontFamily},$baseFontSize,$primaryAss,'
         '$primaryAss,$boxAss,$boxAss,-1,0,0,0,100,100,0,0,3,'
-        '$boxPad,0.0,2,45,45,$marginV,1',
+        '$boxPad,0.0,$assAlignment,45,45,$marginV,1',
       );
       buf.writeln(
         'Style: Highlight,${style.font.fontFamily},$highlightFontSize,'
         '$highlightAss,$highlightAss,$boxAss,$boxAss,-1,0,0,0,100,100,0,'
-        '0,3,$boxPad,0.0,2,45,45,$marginV,1',
+        '0,3,$boxPad,0.0,$assAlignment,45,45,$marginV,1',
       );
     } else {
       buf.writeln(
         'Style: Default,${style.font.fontFamily},$baseFontSize,$primaryAss,'
         '$primaryAss,$outlineAss,&H90000000,-1,0,0,0,100,100,0,0,1,'
-        '$baseOutline,4.0,2,45,45,$marginV,1',
+        '$baseOutline,$baseShadow,$assAlignment,45,45,$marginV,1',
       );
       buf.writeln(
         'Style: Highlight,${style.font.fontFamily},$highlightFontSize,'
         '$highlightAss,$highlightAss,$outlineAss,&HA0000000,-1,0,0,0,100,100,0,'
-        '0,1,$highlightOutline,5.0,2,45,45,$marginV,1',
+        '0,1,$highlightOutline,$highlightShadow,$assAlignment,45,45,$marginV,1',
+      );
+    }
+
+    // Independent Overlay style (center-anchored via \pos(x,y), alignment=5).
+    final hasTextOverlays = overlays.any(
+      (o) =>
+          o.isVisible &&
+          o.type != OverlayType.logoWatermark &&
+          o.text.trim().isNotEmpty,
+    );
+    if (hasTextOverlays) {
+      buf.writeln(
+        'Style: OverlayText,Cairo,52,&H00FFFFFF,&H00FFFFFF,&H00000000,&H90000000,'
+        '-1,0,0,0,100,100,0,0,1,5.0,3.0,5,40,40,40,1',
+      );
+      buf.writeln(
+        'Style: OverlayBox,Cairo,42,&H00FFFFFF,&H00FFFFFF,&HE0000000,&HE0000000,'
+        '-1,0,0,0,100,100,0,0,3,12.0,0.0,5,40,40,40,1',
       );
     }
     buf.writeln('');
@@ -168,8 +290,34 @@ class AssGenerator {
       'Effect, Text',
     );
 
+    final effectiveEndSec = _resolveEffectiveEndSeconds(
+      blocks: blocks,
+      overlays: overlays,
+      videoDurationSeconds: videoDurationSeconds,
+    );
+
+    for (final overlay in overlays) {
+      if (!overlay.isVisible ||
+          overlay.type == OverlayType.logoWatermark ||
+          overlay.text.trim().isEmpty) {
+        continue;
+      }
+      _emitTextOverlay(
+        buf: buf,
+        overlay: overlay,
+        playResX: playResX,
+        playResY: playResY,
+        defaultEndSeconds: effectiveEndSec,
+        numeralStyle: style.numeralStyle,
+      );
+    }
+
     for (final block in blocks) {
       if (block.words.isEmpty) continue;
+      final rotationDeg = CanonicalRenderSpec.deterministicRotationDeg(
+        block,
+        style,
+      );
       switch (style.templateType) {
         case TemplateType.cumulative:
           _emitCumulativeBlock(
@@ -179,6 +327,8 @@ class AssGenerator {
             playResX: playResX,
             playResY: playResY,
             marginV: marginV,
+            posX: pos.x,
+            rotationDeg: rotationDeg,
             primaryAss: primaryAss,
             highlightAss: highlightAss,
             baseFontSize: baseFontSize,
@@ -194,8 +344,12 @@ class AssGenerator {
             playResX: playResX,
             playResY: playResY,
             marginV: marginV,
+            posX: pos.x,
+            rotationDeg: rotationDeg,
             primaryAss: primaryAss,
             highlightAss: highlightAss,
+            inactiveAss: inactiveAss,
+            inactiveAlphaHex: inactiveAlphaHex,
             baseFontSize: baseFontSize,
             activeFontSize: activeKaraokeFontSize,
             dimInactive: false,
@@ -209,8 +363,12 @@ class AssGenerator {
             playResX: playResX,
             playResY: playResY,
             marginV: marginV,
+            posX: pos.x,
+            rotationDeg: rotationDeg,
             primaryAss: primaryAss,
             highlightAss: highlightAss,
+            inactiveAss: inactiveAss,
+            inactiveAlphaHex: inactiveAlphaHex,
             baseFontSize: baseFontSize,
             activeFontSize: activeKaraokeFontSize,
             dimInactive: true,
@@ -224,6 +382,8 @@ class AssGenerator {
             playResX: playResX,
             playResY: playResY,
             marginV: marginV,
+            posX: pos.x,
+            rotationDeg: rotationDeg,
           );
           break;
         case TemplateType.fullBlock:
@@ -234,6 +394,8 @@ class AssGenerator {
             playResX: playResX,
             playResY: playResY,
             marginV: marginV,
+            posX: pos.x,
+            rotationDeg: rotationDeg,
             primaryAss: primaryAss,
             highlightAss: highlightAss,
             baseFontSize: baseFontSize,
@@ -246,6 +408,73 @@ class AssGenerator {
     return buf.toString();
   }
 
+  static double _resolveEffectiveEndSeconds({
+    required List<CaptionBlock> blocks,
+    required List<OverlayLayer> overlays,
+    required double videoDurationSeconds,
+  }) {
+    if (videoDurationSeconds > 0) return videoDurationSeconds;
+    var maxT = 10.0;
+    for (final b in blocks) {
+      if (b.end > maxT) maxT = b.end;
+    }
+    for (final o in overlays) {
+      if (o.endSeconds != null && o.endSeconds! > maxT) maxT = o.endSeconds!;
+    }
+    return maxT;
+  }
+
+  static void _emitTextOverlay({
+    required StringBuffer buf,
+    required OverlayLayer overlay,
+    required int playResX,
+    required int playResY,
+    required double defaultEndSeconds,
+    required NumeralStyle numeralStyle,
+  }) {
+    final start = overlay.startSeconds.clamp(0.0, 36000.0);
+    final rawEnd = overlay.endSeconds ?? defaultEndSeconds;
+    final end = rawEnd > start + 0.1 ? rawEnd : start + 3.0;
+    final x = (overlay.posX.clamp(0.08, 0.92) * playResX).round();
+    final y = (overlay.posY.clamp(0.06, 0.94) * playResY).round();
+
+    final hasBox = overlay.backgroundColorArgb != null;
+    final styleName = hasBox ? 'OverlayBox' : 'OverlayText';
+    final primary = argbToAssColor(overlay.textColorArgb);
+    final borderOrBox = hasBox
+        ? argbToAssColor(overlay.backgroundColorArgb!)
+        : argbToAssColor(overlay.outlineColorArgb);
+    final outlineSize =
+        hasBox ? '12.0' : overlay.outlineThickness.toStringAsFixed(1);
+    final fSize = (overlay.fontSize * overlay.scale).round();
+
+    final rawText = EgyptianDialectNormalizer.convertNumerals(
+      overlay.text.trim(),
+      numeralStyle,
+    );
+    final escapedLines = rawText
+        .replaceAll('\r\n', '\n')
+        .split('\n')
+        .map((line) => _applyRtlHintIfArabic(escapeAssText(line)))
+        .join(r'\N');
+
+    final tags = StringBuffer()
+      ..write('\\pos($x,$y)')
+      ..write('\\fn${overlay.font.fontFamily}')
+      ..write('\\fs$fSize')
+      ..write('\\c$primary')
+      ..write('\\3c$borderOrBox')
+      ..write('\\bord$outlineSize');
+    if (overlay.hasEntranceAnim) {
+      tags.write('\\fad(160,120)');
+    }
+
+    buf.writeln(
+      'Dialogue: 1,${formatAssTimestamp(start)},${formatAssTimestamp(end)},'
+      '$styleName,,0,0,0,,{${tags.toString()}}$escapedLines',
+    );
+  }
+
   static void _emitCumulativeBlock({
     required StringBuffer buf,
     required CaptionBlock block,
@@ -253,6 +482,8 @@ class AssGenerator {
     required int playResX,
     required int playResY,
     required int marginV,
+    required int posX,
+    required double rotationDeg,
     required String primaryAss,
     required String highlightAss,
     required int baseFontSize,
@@ -271,6 +502,8 @@ class AssGenerator {
       final formattedText = _formatWordsWithLines(
         visibleWords,
         blockHighlighted: block.isHighlighted,
+        emphasisLevel: style.emphasisLevel,
+        numeralStyle: style.numeralStyle,
         primaryAss: primaryAss,
         highlightAss: highlightAss,
         baseFontSize: baseFontSize,
@@ -284,8 +517,17 @@ class AssGenerator {
               playResX: playResX,
               playResY: playResY,
               marginV: marginV,
+              posX: posX,
+              rotationDeg: rotationDeg,
             )
-          : '';
+          : animationTag(
+              CaptionAnimation.none,
+              playResX: playResX,
+              playResY: playResY,
+              marginV: marginV,
+              posX: posX,
+              rotationDeg: rotationDeg,
+            );
 
       buf.writeln(
         'Dialogue: 0,${formatAssTimestamp(start)},${formatAssTimestamp(end)},'
@@ -301,8 +543,12 @@ class AssGenerator {
     required int playResX,
     required int playResY,
     required int marginV,
+    required int posX,
+    required double rotationDeg,
     required String primaryAss,
     required String highlightAss,
+    required String inactiveAss,
+    required String inactiveAlphaHex,
     required int baseFontSize,
     required int activeFontSize,
     required bool dimInactive,
@@ -323,8 +569,10 @@ class AssGenerator {
       final formattedText = _formatActiveWordLines(
         words,
         activeIndex: activeIdx,
-        primaryAss: primaryAss,
+        numeralStyle: style.numeralStyle,
+        primaryAss: dimInactive ? inactiveAss : primaryAss,
         highlightAss: highlightAss,
+        inactiveAlphaHex: inactiveAlphaHex,
         baseFontSize: baseFontSize,
         activeFontSize: activeFontSize,
         dimInactive: dimInactive,
@@ -337,8 +585,17 @@ class AssGenerator {
               playResX: playResX,
               playResY: playResY,
               marginV: marginV,
+              posX: posX,
+              rotationDeg: rotationDeg,
             )
-          : '';
+          : animationTag(
+              CaptionAnimation.none,
+              playResX: playResX,
+              playResY: playResY,
+              marginV: marginV,
+              posX: posX,
+              rotationDeg: rotationDeg,
+            );
 
       buf.writeln(
         'Dialogue: 0,${formatAssTimestamp(start)},${formatAssTimestamp(end)},'
@@ -354,12 +611,21 @@ class AssGenerator {
     required int playResX,
     required int playResY,
     required int marginV,
+    required int posX,
+    required double rotationDeg,
   }) {
-    for (final word in block.words) {
+    for (var i = 0; i < block.words.length; i++) {
+      final word = block.words[i];
+      final nextWord =
+          i + 1 < block.words.length ? block.words[i + 1].text : null;
       final start = word.start;
       final end = word.end > start ? word.end : start + 0.15;
-      final highlighted =
-          block.isHighlighted || isWordAutoHighlighted(word.text);
+      final highlighted = SmartHighlightService.shouldHighlightWord(
+        word,
+        level: style.emphasisLevel,
+        blockHighlighted: block.isHighlighted,
+        nextWord: nextWord,
+      );
       final styleName = highlighted ? 'Highlight' : 'Default';
       final animPrefix = animationTag(
         style.animation,
@@ -367,8 +633,14 @@ class AssGenerator {
         playResX: playResX,
         playResY: playResY,
         marginV: marginV,
+        posX: posX,
+        rotationDeg: rotationDeg,
       );
-      final escaped = _applyRtlHintIfArabic(escapeAssText(word.text));
+      final displayWord = EgyptianDialectNormalizer.convertNumerals(
+        word.text,
+        style.numeralStyle,
+      );
+      final escaped = _applyRtlHintIfArabic(escapeAssText(displayWord));
       buf.writeln(
         'Dialogue: 0,${formatAssTimestamp(start)},${formatAssTimestamp(end)},'
         '$styleName,,0,0,0,,$animPrefix$escaped',
@@ -383,6 +655,8 @@ class AssGenerator {
     required int playResX,
     required int playResY,
     required int marginV,
+    required int posX,
+    required double rotationDeg,
     required String primaryAss,
     required String highlightAss,
     required int baseFontSize,
@@ -397,10 +671,14 @@ class AssGenerator {
       playResX: playResX,
       playResY: playResY,
       marginV: marginV,
+      posX: posX,
+      rotationDeg: rotationDeg,
     );
     final formattedText = _formatWordsWithLines(
       block.words,
       blockHighlighted: block.isHighlighted,
+      emphasisLevel: style.emphasisLevel,
+      numeralStyle: style.numeralStyle,
       primaryAss: primaryAss,
       highlightAss: highlightAss,
       baseFontSize: baseFontSize,
@@ -435,6 +713,8 @@ class AssGenerator {
   static String _formatWordsWithLines(
     List<WordToken> words, {
     required bool blockHighlighted,
+    required EmphasisLevel emphasisLevel,
+    required NumeralStyle numeralStyle,
     required String primaryAss,
     required String highlightAss,
     required int baseFontSize,
@@ -448,11 +728,24 @@ class AssGenerator {
           lineEntries.any((e) => _arabicCharRegex.hasMatch(e.token.text));
       final startsWithDigit = lineEntries.isNotEmpty &&
           lineEntries.first.token.text.isNotEmpty &&
-          RegExp(r'^\d').hasMatch(lineEntries.first.token.text);
+          RegExp(r'^[\d٠-٩]').hasMatch(lineEntries.first.token.text);
+
       final renderedWords = lineEntries.map((entry) {
         final w = entry.token;
-        final escaped = escapeAssText(w.text);
-        if (!blockHighlighted && isWordAutoHighlighted(w.text)) {
+        final next = entry.globalIndex + 1 < words.length
+            ? words[entry.globalIndex + 1].text
+            : null;
+        final converted =
+            EgyptianDialectNormalizer.convertNumerals(w.text, numeralStyle);
+        final escaped = escapeAssText(converted);
+        final shouldHighlight = !blockHighlighted &&
+            SmartHighlightService.shouldHighlightWord(
+              w,
+              level: emphasisLevel,
+              blockHighlighted: false,
+              nextWord: next,
+            );
+        if (shouldHighlight) {
           if (sameColor) {
             return '{\\fs$highlightFontSize}$escaped{\\fs$baseFontSize}';
           }
@@ -473,8 +766,10 @@ class AssGenerator {
   static String _formatActiveWordLines(
     List<WordToken> words, {
     required int activeIndex,
+    required NumeralStyle numeralStyle,
     required String primaryAss,
     required String highlightAss,
+    required String inactiveAlphaHex,
     required int baseFontSize,
     required int activeFontSize,
     required bool dimInactive,
@@ -485,14 +780,18 @@ class AssGenerator {
           lineEntries.any((e) => _arabicCharRegex.hasMatch(e.token.text));
       final startsWithDigit = lineEntries.isNotEmpty &&
           lineEntries.first.token.text.isNotEmpty &&
-          RegExp(r'^\d').hasMatch(lineEntries.first.token.text);
+          RegExp(r'^[\d٠-٩]').hasMatch(lineEntries.first.token.text);
 
       final renderedWords = lineEntries.map((entry) {
-        final escaped = escapeAssText(entry.token.text);
+        final converted = EgyptianDialectNormalizer.convertNumerals(
+          entry.token.text,
+          numeralStyle,
+        );
+        final escaped = escapeAssText(converted);
         if (entry.globalIndex == activeIndex) {
           if (dimInactive) {
             return '{\\alpha&H00&\\c$highlightAss\\fs$activeFontSize}$escaped'
-                '{\\alpha&H75&\\c$primaryAss\\fs$baseFontSize}';
+                '{\\alpha&H$inactiveAlphaHex&\\c$primaryAss\\fs$baseFontSize}';
           }
           return '{\\c$highlightAss\\fs$activeFontSize}$escaped'
               '{\\c$primaryAss\\fs$baseFontSize}';
@@ -500,7 +799,9 @@ class AssGenerator {
         return escaped;
       }).join(' ');
 
-      final lineBody = dimInactive ? '{\\alpha&H75&}$renderedWords' : renderedWords;
+      final lineBody = dimInactive
+          ? '{\\alpha&H$inactiveAlphaHex&\\c$primaryAss}$renderedWords'
+          : renderedWords;
       return (hasArabic || startsWithDigit) ? '\u200F$lineBody' : lineBody;
     }).toList();
 
@@ -509,7 +810,7 @@ class AssGenerator {
 
   static String _applyRtlHintIfArabic(String text) {
     final needsRtl =
-        _arabicCharRegex.hasMatch(text) || RegExp(r'^\d').hasMatch(text);
+        _arabicCharRegex.hasMatch(text) || RegExp(r'^[\d٠-٩]').hasMatch(text);
     return needsRtl ? '\u200F$text' : text;
   }
 }

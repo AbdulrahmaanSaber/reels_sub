@@ -7,20 +7,35 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:gal/gal.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:reels_sub/models/brand_kit.dart';
 import 'package:reels_sub/models/caption_block.dart';
+import 'package:reels_sub/models/commercial_template.dart';
+import 'package:reels_sub/models/export_config.dart';
 import 'package:reels_sub/models/offline_whisper_model.dart';
+import 'package:reels_sub/models/overlay_layer.dart';
+import 'package:reels_sub/models/reel_project.dart';
+import 'package:reels_sub/models/review_item.dart';
+import 'package:reels_sub/models/safe_zone_config.dart';
 import 'package:reels_sub/models/subtitle_style_config.dart';
 import 'package:reels_sub/models/transcription_report.dart';
+import 'package:reels_sub/models/video_filter_config.dart';
 import 'package:reels_sub/models/word_token.dart';
+import 'package:reels_sub/providers/dictionary_provider.dart';
+import 'package:reels_sub/providers/projects_provider.dart';
 import 'package:reels_sub/providers/settings_provider.dart';
+import 'package:reels_sub/providers/templates_provider.dart';
 import 'package:reels_sub/services/ass_generator.dart';
 import 'package:reels_sub/services/caption_editor_logic.dart';
+import 'package:reels_sub/services/editor_history.dart';
 import 'package:reels_sub/services/egyptian_normalizer.dart';
 import 'package:reels_sub/services/ffmpeg_service.dart';
 import 'package:reels_sub/services/font_asset_service.dart';
 import 'package:reels_sub/services/gemini_proofread_service.dart';
 import 'package:reels_sub/services/local_whisper_service.dart';
+import 'package:reels_sub/services/personal_dictionary_service.dart';
+import 'package:reels_sub/services/project_storage_service.dart';
 import 'package:reels_sub/services/settings_service.dart';
+import 'package:reels_sub/services/smart_review_service.dart';
 import 'package:reels_sub/services/stt_service.dart';
 import 'package:share_plus/share_plus.dart';
 
@@ -36,24 +51,30 @@ enum TranscriptionStage {
 }
 
 extension TranscriptionStageLabel on TranscriptionStage {
-  String get label {
+  String label({bool isArabic = false}) {
     switch (this) {
       case TranscriptionStage.idle:
-        return 'Ready to transcribe';
+        return isArabic ? 'جاهز لإنشاء الترجمة' : 'Ready to transcribe';
       case TranscriptionStage.extractingAudio:
-        return 'Extracting audio...';
+        return isArabic ? 'جاري تجهيز الصوت...' : 'Extracting audio...';
       case TranscriptionStage.transcribingGroq:
-        return 'Transcribing with Groq...';
+        return isArabic ? 'جاري تفريغ الكلام...' : 'Transcribing speech...';
       case TranscriptionStage.polishingGemini:
-        return 'Polishing Egyptian Arabic with Gemini...';
+        return isArabic
+            ? 'جاري تدقيق اللهجة المصرية والأسعار...'
+            : 'Polishing Egyptian Arabic...';
       case TranscriptionStage.transcribingOfflineWhisper:
-        return 'Transcribing locally with Whisper...';
+        return isArabic
+            ? 'جاري التفريغ محلياً على جهازك...'
+            : 'Transcribing offline on device...';
       case TranscriptionStage.normalizingEgyptian:
-        return 'Polishing Egyptian dialect locally...';
+        return isArabic
+            ? 'جاري تنسيق الأرقام والكلام المصري...'
+            : 'Polishing Egyptian dialect locally...';
       case TranscriptionStage.ready:
-        return 'Subtitles ready';
+        return isArabic ? 'الترجمة جاهزة' : 'Subtitles ready';
       case TranscriptionStage.error:
-        return 'Transcription failed';
+        return isArabic ? 'حدث خطأ أثناء التفريغ' : 'Transcription failed';
     }
   }
 }
@@ -61,6 +82,10 @@ extension TranscriptionStageLabel on TranscriptionStage {
 @immutable
 class EditorState {
   const EditorState({
+    this.projectId,
+    this.projectName = 'Untitled Reel',
+    this.projectCreatedAtMs = 0,
+    this.thumbnailPath,
     this.videoPath,
     this.videoMetadata = const VideoMetadata(
       width: 1080,
@@ -69,8 +94,19 @@ class EditorState {
       durationSeconds: 0,
     ),
     this.fontsDir,
+    this.originalAsrTokens = const [],
+    this.aiCorrectedTokens = const [],
     this.blocks = const [],
     this.style = const SubtitleStyleConfig(),
+    this.videoFilter = const VideoFilterConfig(),
+    this.overlays = const [],
+    this.brandKitId,
+    this.selectedCommercialTemplateId,
+    this.exportConfig = const ExportConfig(),
+    this.safeZonePlatform = SafeZonePlatform.none,
+    this.reviewItems = const [],
+    this.silenceSuggestions = const [],
+    this.isScanningSilences = false,
     this.transcriptionStage = TranscriptionStage.idle,
     this.stageError,
     this.transcriptionProgress,
@@ -84,18 +120,37 @@ class EditorState {
     this.exportedVideoPath,
     this.exportError,
     this.savedToGallery = false,
+    this.exportCount = 0,
+    this.lastSavedAtMs = 0,
     this.activeBlockIndex,
     this.blocksVersion = 0,
     this.downloadedModels = const {},
     this.downloadingModel,
     this.modelDownloadProgress = 0.0,
+    this.canUndo = false,
+    this.canRedo = false,
   });
 
+  final String? projectId;
+  final String projectName;
+  final int projectCreatedAtMs;
+  final String? thumbnailPath;
   final String? videoPath;
   final VideoMetadata videoMetadata;
   final String? fontsDir;
+  final List<WordToken> originalAsrTokens;
+  final List<WordToken> aiCorrectedTokens;
   final List<CaptionBlock> blocks;
   final SubtitleStyleConfig style;
+  final VideoFilterConfig videoFilter;
+  final List<OverlayLayer> overlays;
+  final String? brandKitId;
+  final String? selectedCommercialTemplateId;
+  final ExportConfig exportConfig;
+  final SafeZonePlatform safeZonePlatform;
+  final List<ReviewItem> reviewItems;
+  final List<SilenceSegment> silenceSuggestions;
+  final bool isScanningSilences;
   final TranscriptionStage transcriptionStage;
   final String? stageError;
   final double? transcriptionProgress;
@@ -109,11 +164,15 @@ class EditorState {
   final String? exportedVideoPath;
   final String? exportError;
   final bool savedToGallery;
+  final int exportCount;
+  final int lastSavedAtMs;
   final int? activeBlockIndex;
   final int blocksVersion;
   final Set<OfflineWhisperModel> downloadedModels;
   final OfflineWhisperModel? downloadingModel;
   final double modelDownloadProgress;
+  final bool canUndo;
+  final bool canRedo;
 
   bool get isTranscribing =>
       transcriptionStage == TranscriptionStage.extractingAudio ||
@@ -122,12 +181,95 @@ class EditorState {
       transcriptionStage == TranscriptionStage.transcribingOfflineWhisper ||
       transcriptionStage == TranscriptionStage.normalizingEgyptian;
 
+  int get unresolvedHighReviewCount => reviewItems
+      .where((r) => !r.isResolved && r.severity == ReviewSeverity.high)
+      .length;
+
+  int get pendingReviewCount =>
+      reviewItems.where((r) => !r.isResolved).length;
+
+  OverlayLayer? get openingHookOverlay {
+    for (final o in overlays) {
+      if (o.type == OverlayType.openingHook) return o;
+    }
+    return null;
+  }
+
+  OverlayLayer? get contactOverlay {
+    for (final o in overlays) {
+      if (o.type == OverlayType.contactInfo) return o;
+    }
+    return null;
+  }
+
+  OverlayLayer? get logoOverlay {
+    for (final o in overlays) {
+      if (o.type == OverlayType.logoWatermark) return o;
+    }
+    return null;
+  }
+
+  EditorSnapshot toSnapshot() => EditorSnapshot(
+        blocks: blocks,
+        style: style,
+        videoFilter: videoFilter,
+        overlays: overlays,
+        safeZonePlatform: safeZonePlatform,
+        selectedCommercialTemplateId: selectedCommercialTemplateId,
+      );
+
+  ReelProject toReelProject({int? nowMs}) {
+    final stamp = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+    return ReelProject(
+      id: projectId ?? 'proj_$stamp',
+      name: projectName,
+      videoPath: videoPath ?? '',
+      thumbnailPath: thumbnailPath,
+      videoWidth: videoMetadata.width,
+      videoHeight: videoMetadata.height,
+      videoRotation: videoMetadata.rotation,
+      durationSeconds: videoMetadata.durationSeconds,
+      originalAsrTokens: originalAsrTokens,
+      aiCorrectedTokens: aiCorrectedTokens,
+      blocks: blocks,
+      style: style,
+      videoFilter: videoFilter,
+      overlays: overlays,
+      brandKitId: brandKitId,
+      selectedCommercialTemplateId: selectedCommercialTemplateId,
+      exportConfig: exportConfig,
+      safeZonePlatform: safeZonePlatform,
+      lastExportedPath: exportedVideoPath,
+      exportCount: exportCount,
+      createdAtMs: projectCreatedAtMs > 0 ? projectCreatedAtMs : stamp,
+      updatedAtMs: stamp,
+    );
+  }
+
   EditorState copyWith({
+    String? projectId,
+    String? projectName,
+    int? projectCreatedAtMs,
+    String? thumbnailPath,
+    bool clearThumbnailPath = false,
     String? videoPath,
     VideoMetadata? videoMetadata,
     String? fontsDir,
+    List<WordToken>? originalAsrTokens,
+    List<WordToken>? aiCorrectedTokens,
     List<CaptionBlock>? blocks,
     SubtitleStyleConfig? style,
+    VideoFilterConfig? videoFilter,
+    List<OverlayLayer>? overlays,
+    String? brandKitId,
+    bool clearBrandKitId = false,
+    String? selectedCommercialTemplateId,
+    bool clearCommercialTemplateId = false,
+    ExportConfig? exportConfig,
+    SafeZonePlatform? safeZonePlatform,
+    List<ReviewItem>? reviewItems,
+    List<SilenceSegment>? silenceSuggestions,
+    bool? isScanningSilences,
     TranscriptionStage? transcriptionStage,
     String? stageError,
     bool clearStageError = false,
@@ -146,6 +288,8 @@ class EditorState {
     String? exportError,
     bool clearExportError = false,
     bool? savedToGallery,
+    int? exportCount,
+    int? lastSavedAtMs,
     int? activeBlockIndex,
     bool clearActiveBlockIndex = false,
     int? blocksVersion,
@@ -153,13 +297,33 @@ class EditorState {
     OfflineWhisperModel? downloadingModel,
     bool clearDownloadingModel = false,
     double? modelDownloadProgress,
+    bool? canUndo,
+    bool? canRedo,
   }) {
     return EditorState(
+      projectId: projectId ?? this.projectId,
+      projectName: projectName ?? this.projectName,
+      projectCreatedAtMs: projectCreatedAtMs ?? this.projectCreatedAtMs,
+      thumbnailPath:
+          clearThumbnailPath ? null : (thumbnailPath ?? this.thumbnailPath),
       videoPath: videoPath ?? this.videoPath,
       videoMetadata: videoMetadata ?? this.videoMetadata,
       fontsDir: fontsDir ?? this.fontsDir,
+      originalAsrTokens: originalAsrTokens ?? this.originalAsrTokens,
+      aiCorrectedTokens: aiCorrectedTokens ?? this.aiCorrectedTokens,
       blocks: blocks ?? this.blocks,
       style: style ?? this.style,
+      videoFilter: videoFilter ?? this.videoFilter,
+      overlays: overlays ?? this.overlays,
+      brandKitId: clearBrandKitId ? null : (brandKitId ?? this.brandKitId),
+      selectedCommercialTemplateId: clearCommercialTemplateId
+          ? null
+          : (selectedCommercialTemplateId ?? this.selectedCommercialTemplateId),
+      exportConfig: exportConfig ?? this.exportConfig,
+      safeZonePlatform: safeZonePlatform ?? this.safeZonePlatform,
+      reviewItems: reviewItems ?? this.reviewItems,
+      silenceSuggestions: silenceSuggestions ?? this.silenceSuggestions,
+      isScanningSilences: isScanningSilences ?? this.isScanningSilences,
       transcriptionStage: transcriptionStage ?? this.transcriptionStage,
       stageError: clearStageError ? null : (stageError ?? this.stageError),
       transcriptionProgress: clearTranscriptionProgress
@@ -180,6 +344,8 @@ class EditorState {
           : (exportedVideoPath ?? this.exportedVideoPath),
       exportError: clearExportError ? null : (exportError ?? this.exportError),
       savedToGallery: savedToGallery ?? this.savedToGallery,
+      exportCount: exportCount ?? this.exportCount,
+      lastSavedAtMs: lastSavedAtMs ?? this.lastSavedAtMs,
       activeBlockIndex: clearActiveBlockIndex
           ? null
           : (activeBlockIndex ?? this.activeBlockIndex),
@@ -190,6 +356,8 @@ class EditorState {
           : (downloadingModel ?? this.downloadingModel),
       modelDownloadProgress:
           modelDownloadProgress ?? this.modelDownloadProgress,
+      canUndo: canUndo ?? this.canUndo,
+      canRedo: canRedo ?? this.canRedo,
     );
   }
 }
@@ -200,57 +368,25 @@ class EditorNotifier extends Notifier<EditorState> {
   final SttService _sttService = SttService();
   final GeminiProofreadService _geminiService = GeminiProofreadService();
   final LocalWhisperService _localWhisperService = LocalWhisperService();
+  final ProjectStorageService _projectStorage = ProjectStorageService();
+  final EditorHistory _history = EditorHistory();
 
   Timer? _elapsedTimer;
+  Timer? _autoSaveTimer;
   bool _cancelOfflineRequested = false;
 
   @override
   EditorState build() {
     ref.onDispose(() {
       _elapsedTimer?.cancel();
-      _elapsedTimer = null;
+      _autoSaveTimer?.cancel();
     });
     Future.microtask(() async {
       await ensureFontsReady();
       await refreshDownloadedModels();
+      await _projectStorage.cleanupStaleTempFiles();
     });
     return const EditorState();
-  }
-
-  void _startElapsedTimer() {
-    _elapsedTimer?.cancel();
-    state = state.copyWith(transcriptionElapsedSec: 0);
-    _elapsedTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      state = state.copyWith(
-        transcriptionElapsedSec: state.transcriptionElapsedSec + 1,
-      );
-    });
-  }
-
-  void _stopElapsedTimer() {
-    _elapsedTimer?.cancel();
-    _elapsedTimer = null;
-  }
-
-  void _appendLog(String message) {
-    final report = state.transcriptionReport;
-    if (report == null) return;
-    final now = DateTime.now();
-    final hh = now.hour.toString().padLeft(2, '0');
-    final mm = now.minute.toString().padLeft(2, '0');
-    final ss = now.second.toString().padLeft(2, '0');
-    final entry = '[$hh:$mm:$ss] $message';
-    state = state.copyWith(
-      transcriptionReport: report.copyWith(
-        logs: [...report.logs, entry],
-      ),
-    );
-  }
-
-  void cancelOfflineTranscription() {
-    if (!state.isTranscribing) return;
-    _cancelOfflineRequested = true;
-    _appendLog('Cancellation requested — stopping after current chunk...');
   }
 
   Future<String> ensureFontsReady() async {
@@ -264,9 +400,7 @@ class EditorNotifier extends Notifier<EditorState> {
     try {
       final downloaded = await _localWhisperService.getDownloadedModels();
       state = state.copyWith(downloadedModels: downloaded);
-    } catch (_) {
-      // Ignore during unit tests without platform path_provider.
-    }
+    } catch (_) {}
   }
 
   Future<void> downloadOfflineModel(OfflineWhisperModel model) async {
@@ -303,8 +437,95 @@ class EditorNotifier extends Notifier<EditorState> {
     _emitToast('Deleted ${model.displayName}.');
   }
 
-  Future<void> loadVideo(String path) async {
+  void _startElapsedTimer() {
+    _elapsedTimer?.cancel();
+    state = state.copyWith(transcriptionElapsedSec: 0);
+    _elapsedTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      state = state.copyWith(
+        transcriptionElapsedSec: state.transcriptionElapsedSec + 1,
+      );
+    });
+  }
+
+  void _stopElapsedTimer() {
+    _elapsedTimer?.cancel();
+    _elapsedTimer = null;
+  }
+
+  void _scheduleAutoSave() {
+    if (state.projectId == null || state.videoPath == null) return;
+    _autoSaveTimer?.cancel();
+    _autoSaveTimer = Timer(const Duration(milliseconds: 800), () {
+      flushAutoSave();
+    });
+  }
+
+  Future<void> flushAutoSave() async {
+    _autoSaveTimer?.cancel();
+    if (state.projectId == null || state.videoPath == null) return;
+    try {
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final project = state.toReelProject(nowMs: now);
+      await ref.read(projectsProvider.notifier).saveAndRefresh(project);
+      state = state.copyWith(lastSavedAtMs: now);
+    } catch (_) {}
+  }
+
+  void _recordUndoSnapshot() {
+    _history.pushUndo(state.toSnapshot());
+    state = state.copyWith(
+      canUndo: _history.canUndo,
+      canRedo: _history.canRedo,
+    );
+  }
+
+  void undo() {
+    final prev = _history.undo(state.toSnapshot());
+    if (prev == null) return;
+    state = state.copyWith(
+      blocks: prev.blocks,
+      style: prev.style,
+      videoFilter: prev.videoFilter,
+      overlays: prev.overlays,
+      safeZonePlatform: prev.safeZonePlatform,
+      selectedCommercialTemplateId: prev.selectedCommercialTemplateId,
+      clearCommercialTemplateId: prev.selectedCommercialTemplateId == null,
+      blocksVersion: state.blocksVersion + 1,
+      canUndo: _history.canUndo,
+      canRedo: _history.canRedo,
+    );
+    _scheduleAutoSave();
+  }
+
+  void redo() {
+    final next = _history.redo(state.toSnapshot());
+    if (next == null) return;
+    state = state.copyWith(
+      blocks: next.blocks,
+      style: next.style,
+      videoFilter: next.videoFilter,
+      overlays: next.overlays,
+      safeZonePlatform: next.safeZonePlatform,
+      selectedCommercialTemplateId: next.selectedCommercialTemplateId,
+      clearCommercialTemplateId: next.selectedCommercialTemplateId == null,
+      blocksVersion: state.blocksVersion + 1,
+      canUndo: _history.canUndo,
+      canRedo: _history.canRedo,
+    );
+    _scheduleAutoSave();
+  }
+
+  /// Creates a new saved draft project for [path], applying last-used preset
+  /// or default Brand Kit cleanly.
+  Future<void> loadVideo(
+    String path, {
+    BrandKit? defaultBrandKit,
+  }) async {
     await ensureFontsReady();
+    _history.clear();
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final projectId = 'proj_$now';
+
     VideoMetadata metadata;
     try {
       metadata = await _ffmpegService.probeVideo(path);
@@ -317,12 +538,101 @@ class EditorNotifier extends Notifier<EditorState> {
       );
     }
 
+    String? thumbPath;
+    try {
+      final tDir = await _projectStorage.thumbsDir();
+      thumbPath = await _ffmpegService.extractThumbnail(
+        videoPath: path,
+        outputJpgPath: '${tDir.path}/$projectId.jpg',
+        atSeconds: metadata.durationSeconds > 1.5 ? 0.8 : 0.2,
+      );
+    } catch (_) {}
+
+    final fileName = path.split(Platform.pathSeparator).last;
+    final baseName = fileName.contains('.')
+        ? fileName.substring(0, fileName.lastIndexOf('.'))
+        : fileName;
+
+    final settings = ref.read(settingsProvider);
     final defaultMarginV = metadata.isVertical ? 380 : 110;
+    var initialStyle = SubtitleStyleConfig(marginV: defaultMarginV);
+    var initialFilter = const VideoFilterConfig();
+    final initialOverlays = <OverlayLayer>[];
+    String? activeCommId = settings.lastCommercialTemplateId;
+    String? activeBrandId;
+
+    if (defaultBrandKit != null) {
+      activeBrandId = defaultBrandKit.id;
+      activeCommId = defaultBrandKit.defaultCommercialTemplateId;
+      final commTpl = CommercialTemplate.fromId(activeCommId);
+      if (commTpl != null) {
+        initialStyle = commTpl.applyToStyle(initialStyle);
+        initialFilter = commTpl.videoFilter;
+      } else {
+        final preset = SubtitleStylePreset.fromId(defaultBrandKit.defaultPresetId);
+        if (preset != null) {
+          initialStyle = initialStyle.applyPreset(preset);
+        }
+        initialFilter = defaultBrandKit.defaultFilter;
+      }
+      initialStyle = initialStyle.copyWith(
+        font: defaultBrandKit.font,
+        highlightColorArgb: defaultBrandKit.highlightColorArgb,
+        marginV: defaultBrandKit.defaultMarginV,
+      );
+      if (defaultBrandKit.logoPath != null &&
+          defaultBrandKit.logoPath!.isNotEmpty) {
+        initialOverlays.add(
+          OverlayLayer.logoWatermark(
+            imagePath: defaultBrandKit.logoPath!,
+            posX: defaultBrandKit.watermarkPosX,
+            posY: defaultBrandKit.watermarkPosY,
+            scale: defaultBrandKit.watermarkScale,
+            opacity: defaultBrandKit.watermarkOpacity,
+          ),
+        );
+      }
+      if (defaultBrandKit.formattedContactLine.isNotEmpty) {
+        initialOverlays.add(
+          OverlayLayer.contactInfo(text: defaultBrandKit.formattedContactLine),
+        );
+      }
+    } else if (activeCommId != null) {
+      final commTpl = CommercialTemplate.fromId(activeCommId);
+      if (commTpl != null) {
+        initialStyle = commTpl.applyToStyle(initialStyle);
+        initialFilter = commTpl.videoFilter;
+        if (!metadata.isVertical) {
+          initialStyle = initialStyle.copyWith(marginV: 110);
+        }
+      }
+    } else if (settings.lastCaptionPresetId != null) {
+      final preset = SubtitleStylePreset.fromId(settings.lastCaptionPresetId);
+      if (preset != null) {
+        initialStyle = initialStyle.applyPreset(preset);
+      }
+    }
+
     state = state.copyWith(
+      projectId: projectId,
+      projectName: baseName.isEmpty ? 'ReelsSub Project' : baseName,
+      projectCreatedAtMs: now,
+      thumbnailPath: thumbPath,
+      clearThumbnailPath: thumbPath == null,
       videoPath: path,
       videoMetadata: metadata,
+      originalAsrTokens: const [],
+      aiCorrectedTokens: const [],
       blocks: const [],
-      style: state.style.copyWith(marginV: defaultMarginV),
+      style: initialStyle,
+      videoFilter: initialFilter,
+      overlays: initialOverlays,
+      brandKitId: activeBrandId,
+      clearBrandKitId: activeBrandId == null,
+      selectedCommercialTemplateId: activeCommId,
+      clearCommercialTemplateId: activeCommId == null,
+      reviewItems: const [],
+      silenceSuggestions: const [],
       transcriptionStage: TranscriptionStage.idle,
       clearStageError: true,
       clearTranscriptionProgress: true,
@@ -332,25 +642,119 @@ class EditorNotifier extends Notifier<EditorState> {
       clearExportedVideoPath: true,
       clearExportError: true,
       savedToGallery: false,
+      exportCount: 0,
       clearActiveBlockIndex: true,
       blocksVersion: state.blocksVersion + 1,
+      canUndo: false,
+      canRedo: false,
     );
+
+    await flushAutoSave();
+  }
+
+  /// Opens a saved [ReelProject] without requiring retranscription.
+  Future<void> openProject(ReelProject project) async {
+    await ensureFontsReady();
+    _history.clear();
+
+    final dictEntries = ref.read(dictionaryProvider).entries;
+    final review = SmartReviewService.buildReviewQueue(
+      originalAsrTokens: project.originalAsrTokens,
+      aiCorrectedTokens: project.aiCorrectedTokens,
+      blocks: project.blocks,
+      dictionaryEntries: dictEntries,
+      activeBrandKitId: project.brandKitId,
+    );
+
+    state = state.copyWith(
+      projectId: project.id,
+      projectName: project.name,
+      projectCreatedAtMs: project.createdAtMs,
+      thumbnailPath: project.thumbnailPath,
+      clearThumbnailPath: project.thumbnailPath == null,
+      videoPath: project.videoPath,
+      videoMetadata: project.videoMetadata,
+      originalAsrTokens: project.originalAsrTokens,
+      aiCorrectedTokens: project.aiCorrectedTokens,
+      blocks: project.blocks,
+      style: project.style,
+      videoFilter: project.videoFilter,
+      overlays: project.overlays,
+      brandKitId: project.brandKitId,
+      clearBrandKitId: project.brandKitId == null,
+      selectedCommercialTemplateId: project.selectedCommercialTemplateId,
+      clearCommercialTemplateId: project.selectedCommercialTemplateId == null,
+      exportConfig: project.exportConfig,
+      safeZonePlatform: project.safeZonePlatform,
+      reviewItems: review,
+      silenceSuggestions: const [],
+      transcriptionStage: project.blocks.isNotEmpty
+          ? TranscriptionStage.ready
+          : TranscriptionStage.idle,
+      clearStageError: true,
+      clearTranscriptionProgress: true,
+      exportedVideoPath: project.lastExportedPath,
+      clearExportedVideoPath: project.lastExportedPath == null,
+      clearExportError: true,
+      exportCount: project.exportCount,
+      lastSavedAtMs: project.updatedAtMs,
+      activeBlockIndex: project.blocks.isNotEmpty ? 0 : null,
+      blocksVersion: state.blocksVersion + 1,
+      canUndo: false,
+      canRedo: false,
+    );
+  }
+
+  Future<void> relinkVideo(String newVideoPath) async {
+    VideoMetadata metadata;
+    try {
+      metadata = await _ffmpegService.probeVideo(newVideoPath);
+    } catch (_) {
+      metadata = state.videoMetadata;
+    }
+    state = state.copyWith(
+      videoPath: newVideoPath,
+      videoMetadata: metadata,
+    );
+    await flushAutoSave();
+  }
+
+  void _appendLog(String message) {
+    final report = state.transcriptionReport;
+    if (report == null) return;
+    final now = DateTime.now();
+    final hh = now.hour.toString().padLeft(2, '0');
+    final mm = now.minute.toString().padLeft(2, '0');
+    final ss = now.second.toString().padLeft(2, '0');
+    final entry = '[$hh:$mm:$ss] $message';
+    state = state.copyWith(
+      transcriptionReport: report.copyWith(
+        logs: [...report.logs, entry],
+      ),
+    );
+  }
+
+  void cancelOfflineTranscription() {
+    if (!state.isTranscribing) return;
+    _cancelOfflineRequested = true;
+    _appendLog('Cancellation requested — stopping after current chunk...');
   }
 
   Future<void> runTranscriptionPipeline() async {
     final videoPath = state.videoPath;
-    if (videoPath == null) return;
+    if (videoPath == null || !await File(videoPath).exists()) {
+      _emitToast('Source video file is missing.');
+      return;
+    }
 
     final settings = ref.read(settingsProvider);
-    if (settings.mode == TranscriptionMode.offline) {
+    if (settings.isOffline) {
       await _runOfflinePipeline(videoPath, settings);
     } else {
       await _runOnlinePipeline(videoPath, settings);
     }
   }
 
-  /// Transcribes only the first 5 seconds offline so the user can quickly test
-  /// how well the selected Whisper model handles their Egyptian dialect/noise.
   Future<void> runOfflineQuickPreview5s() async {
     final videoPath = state.videoPath;
     if (videoPath == null) return;
@@ -402,7 +806,7 @@ class EditorNotifier extends Notifier<EditorState> {
         isPreview5s: isPreview,
         stage1Engine: 'Offline Whisper ${model.displayName}',
         stage1Outcome: StageOutcome.running,
-        stage2Engine: 'Local Egyptian Normalizer',
+        stage2Engine: 'Egyptian Normalizer + Personal Dictionary',
         stage2Outcome: StageOutcome.pending,
       ),
     );
@@ -440,9 +844,8 @@ class EditorNotifier extends Notifier<EditorState> {
           transcriptionProgress: (chunkIdx / totalChunks).clamp(0.0, 0.99),
         );
 
-        final chunkEnd = chunkDur == null
-            ? effectiveDuration
-            : chunkStart + chunkDur;
+        final chunkEnd =
+            chunkDur == null ? effectiveDuration : chunkStart + chunkDur;
         _appendLog(
           '[Chunk ${chunkIdx + 1}/$totalChunks] Extracting audio '
           '${_fmtSec(chunkStart)} -> ${_fmtSec(chunkEnd)} (16kHz WAV)...',
@@ -476,14 +879,13 @@ class EditorNotifier extends Notifier<EditorState> {
           wavPath: wavPath,
           model: model,
           timeOffsetSeconds: chunkStart,
+          numeralStyle: state.style.numeralStyle,
         );
         chunkWatch.stop();
         await _safeDeleteFile(wavPath);
 
         for (final t in chunkTokens) {
-          allRawTokens.add(
-            t.copyWith(index: allRawTokens.length),
-          );
+          allRawTokens.add(t.copyWith(index: allRawTokens.length));
         }
 
         final chunkElapsedSec =
@@ -506,30 +908,49 @@ class EditorNotifier extends Notifier<EditorState> {
       state = state.copyWith(
         transcriptionStage: TranscriptionStage.normalizingEgyptian,
       );
-      _appendLog(
-        'Applying local Egyptian dialect normalizer to ${allRawTokens.length} words...',
+
+      final normalizedTokens = EgyptianDialectNormalizer.normalizeTokens(
+        allRawTokens,
+        numeralStyle: state.style.numeralStyle,
+      );
+      final spokenFormatted =
+          EgyptianDialectNormalizer.formatSpokenEgyptianNumbers(
+        normalizedTokens,
+        numeralStyle: state.style.numeralStyle,
       );
 
-      final tokens = EgyptianDialectNormalizer.normalizeTokens(allRawTokens);
-      final diffs = TranscriptionReport.computeDiffs(allRawTokens, tokens);
+      final dictEntries = ref.read(dictionaryProvider).entries;
+      final finalTokens = PersonalDictionaryService.applyCorrections(
+        spokenFormatted,
+        dictEntries,
+        activeBrandKitId: state.brandKitId,
+      );
+
+      final diffs = TranscriptionReport.computeDiffs(allRawTokens, finalTokens);
       overallWatch.stop();
       final totalElapsedSec = overallWatch.elapsedMilliseconds / 1000.0;
 
-      final rawJoined = allRawTokens.map((t) => t.text).join(' ');
-      final finalJoined = tokens.map((t) => t.text).join(' ');
-
-      _appendLog(
-        'Completed in ${totalElapsedSec.toStringAsFixed(1)}s: '
-        '${tokens.length} words, ${diffs.length} dialect fixes applied.',
-      );
+      _recordUndoSnapshot();
 
       final grouped = CaptionEditorLogic.autoGroupTokens(
-        tokens,
+        finalTokens,
         maxWordsPerBlock: state.style.maxWordsPerBlock,
+        groupingMode: state.style.groupingMode,
+      );
+
+      final review = SmartReviewService.buildReviewQueue(
+        originalAsrTokens: allRawTokens,
+        aiCorrectedTokens: finalTokens,
+        blocks: grouped,
+        dictionaryEntries: dictEntries,
+        activeBrandKitId: state.brandKitId,
       );
 
       state = state.copyWith(
+        originalAsrTokens: allRawTokens,
+        aiCorrectedTokens: finalTokens,
         blocks: grouped,
+        reviewItems: review,
         transcriptionStage: TranscriptionStage.ready,
         transcriptionProgress: 1.0,
         isPreview5sResult: isPreview,
@@ -537,21 +958,27 @@ class EditorNotifier extends Notifier<EditorState> {
           stage1Outcome: StageOutcome.success,
           stage1DurationSec: totalElapsedSec,
           stage1WordCount: allRawTokens.length,
-          stage1RawText: rawJoined,
+          stage1RawText: allRawTokens.map((t) => t.text).join(' '),
           stage2Outcome: StageOutcome.success,
-          stage2FinalText: finalJoined,
+          stage2FinalText: finalTokens.map((t) => t.text).join(' '),
           wordDiffs: diffs,
         ),
         blocksVersion: state.blocksVersion + 1,
         activeBlockIndex: grouped.isNotEmpty ? 0 : null,
       );
 
+      _appendLog(
+        'Completed in ${totalElapsedSec.toStringAsFixed(1)}s: '
+        '${finalTokens.length} words, ${diffs.length} dialect fixes applied.',
+      );
+
       _emitToast(
         isPreview
             ? '5s preview done in ${totalElapsedSec.toStringAsFixed(1)}s '
-                '(${tokens.length} words) with ${model.displayName}.'
+                '(${finalTokens.length} words) with ${model.displayName}.'
             : 'Offline transcription done in ${totalElapsedSec.toStringAsFixed(1)}s.',
       );
+      await flushAutoSave();
     } catch (e) {
       overallWatch.stop();
       _appendLog('ERROR: $e');
@@ -576,10 +1003,20 @@ class EditorNotifier extends Notifier<EditorState> {
   ) async {
     if (!settings.hasGroqKey) {
       _emitToast(
-        'Add Groq API Key in Settings, switch to Offline Mode, or use Demo / SRT.',
+        'Add Groq API Key in Advanced Settings, or switch to Offline Mode.',
       );
       return;
     }
+
+    final useAudio =
+        settings.processingPreset == ProcessingPreset.highestAccuracy &&
+            settings.geminiSendAudio;
+
+    final dictEntries = ref.read(dictionaryProvider).entries;
+    final vocabHints = PersonalDictionaryService.buildVocabularyHints(
+      dictEntries,
+      activeBrandKitId: state.brandKitId,
+    );
 
     _startElapsedTimer();
     state = state.copyWith(
@@ -588,12 +1025,12 @@ class EditorNotifier extends Notifier<EditorState> {
       clearTranscriptionProgress: true,
       isPreview5sResult: false,
       transcriptionReport: TranscriptionReport(
-        modeLabel: 'Online (Groq + Gemini)',
+        modeLabel: useAudio ? 'Online (Highest Accuracy)' : 'Online (Fast)',
         stage1Engine: 'Groq whisper-large-v3-turbo',
         stage1Outcome: StageOutcome.running,
         stage2Engine: (settings.geminiAutoFixEnabled && settings.hasGeminiKey)
             ? 'Gemini (${settings.geminiModel})'
-            : 'Local Egyptian Normalizer',
+            : 'Egyptian Normalizer',
         stage2Outcome: StageOutcome.pending,
       ),
     );
@@ -619,6 +1056,7 @@ class EditorNotifier extends Notifier<EditorState> {
       final rawTokens = await _sttService.transcribeAudio(
         audioPath: mp3Path,
         apiKey: settings.groqApiKey,
+        vocabularyHints: vocabHints,
       );
       groqWatch.stop();
       final groqSec = groqWatch.elapsedMilliseconds / 1000.0;
@@ -637,7 +1075,7 @@ class EditorNotifier extends Notifier<EditorState> {
         ),
       );
 
-      List<WordToken> tokens = rawTokens;
+      List<WordToken> aiTokens = rawTokens;
       if (settings.geminiAutoFixEnabled && settings.hasGeminiKey) {
         state = state.copyWith(
           transcriptionStage: TranscriptionStage.polishingGemini,
@@ -647,16 +1085,17 @@ class EditorNotifier extends Notifier<EditorState> {
         );
         _appendLog(
           'Sending ${rawTokens.length} words'
-          '${settings.geminiSendAudio ? ' + MP3 audio' : ''} to Gemini (${settings.geminiModel})...',
+          '${useAudio ? ' + MP3 audio' : ''} to Gemini (${settings.geminiModel})...',
         );
 
         final proofread = await _geminiService.proofread(
           tokens: rawTokens,
           apiKey: settings.geminiApiKey,
           modelId: settings.geminiModel,
-          audioMp3Path: settings.geminiSendAudio ? mp3Path : null,
+          audioMp3Path: useAudio ? mp3Path : null,
+          vocabularyHints: vocabHints,
         );
-        tokens = proofread.tokens;
+        aiTokens = proofread.tokens;
 
         if (proofread.retriedTextOnly) {
           _appendLog(
@@ -683,8 +1122,7 @@ class EditorNotifier extends Notifier<EditorState> {
           _emitToast(proofread.fallbackReason!);
         }
 
-        final diffs = TranscriptionReport.computeDiffs(rawTokens, tokens);
-        final finalTextJoined = tokens.map((t) => t.text).join(' ');
+        final diffs = TranscriptionReport.computeDiffs(rawTokens, aiTokens);
         if (proofread.applied) {
           _appendLog(
             'Gemini applied (${proofread.resolvedModelId ?? settings.geminiModel}) '
@@ -703,21 +1141,20 @@ class EditorNotifier extends Notifier<EditorState> {
             stage2HttpCode: proofread.httpStatusCode,
             stage2ErrorDetail: proofread.errorDetail ?? proofread.fallbackReason,
             stage2DurationSec: proofread.durationSeconds,
-            stage2FinalText: finalTextJoined,
+            stage2FinalText: aiTokens.map((t) => t.text).join(' '),
             wordDiffs: diffs,
           ),
         );
       } else {
-        tokens = EgyptianDialectNormalizer.normalizeTokens(rawTokens);
-        final diffs = TranscriptionReport.computeDiffs(rawTokens, tokens);
-        final finalTextJoined = tokens.map((t) => t.text).join(' ');
-        _appendLog(
-          'Gemini disabled/no key; local Egyptian normalizer updated ${diffs.length} words.',
+        aiTokens = EgyptianDialectNormalizer.normalizeTokens(
+          rawTokens,
+          numeralStyle: state.style.numeralStyle,
         );
+        final diffs = TranscriptionReport.computeDiffs(rawTokens, aiTokens);
         state = state.copyWith(
           transcriptionReport: state.transcriptionReport?.copyWith(
             stage2Outcome: StageOutcome.skipped,
-            stage2FinalText: finalTextJoined,
+            stage2FinalText: aiTokens.map((t) => t.text).join(' '),
             wordDiffs: diffs,
           ),
         );
@@ -725,17 +1162,43 @@ class EditorNotifier extends Notifier<EditorState> {
 
       await _safeDeleteFile(mp3Path);
 
+      final spokenFormatted =
+          EgyptianDialectNormalizer.formatSpokenEgyptianNumbers(
+        aiTokens,
+        numeralStyle: state.style.numeralStyle,
+      );
+      final finalTokens = PersonalDictionaryService.applyCorrections(
+        spokenFormatted,
+        dictEntries,
+        activeBrandKitId: state.brandKitId,
+      );
+
+      _recordUndoSnapshot();
+
       final grouped = CaptionEditorLogic.autoGroupTokens(
-        tokens,
+        finalTokens,
         maxWordsPerBlock: state.style.maxWordsPerBlock,
+        groupingMode: state.style.groupingMode,
+      );
+
+      final review = SmartReviewService.buildReviewQueue(
+        originalAsrTokens: rawTokens,
+        aiCorrectedTokens: aiTokens,
+        blocks: grouped,
+        dictionaryEntries: dictEntries,
+        activeBrandKitId: state.brandKitId,
       );
 
       state = state.copyWith(
+        originalAsrTokens: rawTokens,
+        aiCorrectedTokens: aiTokens,
         blocks: grouped,
+        reviewItems: review,
         transcriptionStage: TranscriptionStage.ready,
         blocksVersion: state.blocksVersion + 1,
         activeBlockIndex: grouped.isNotEmpty ? 0 : null,
       );
+      await flushAutoSave();
     } catch (e) {
       _appendLog('ERROR: $e');
       state = state.copyWith(
@@ -752,38 +1215,119 @@ class EditorNotifier extends Notifier<EditorState> {
     }
   }
 
-  static Future<void> _safeDeleteFile(String path) async {
-    try {
-      final f = File(path);
-      if (await f.exists()) {
-        await f.delete();
-      }
-    } catch (_) {}
+  // --- Smart Review Operations ---
+
+  void _rebuildReviewQueue() {
+    final dictEntries = ref.read(dictionaryProvider).entries;
+    final fresh = SmartReviewService.buildReviewQueue(
+      originalAsrTokens: state.originalAsrTokens,
+      aiCorrectedTokens: state.aiCorrectedTokens,
+      blocks: state.blocks,
+      dictionaryEntries: dictEntries,
+      activeBrandKitId: state.brandKitId,
+    );
+    // Preserve status for already resolved IDs.
+    final priorStatus = <String, ReviewStatus>{
+      for (final item in state.reviewItems) item.id: item.status,
+    };
+    final merged = fresh
+        .map((r) => priorStatus.containsKey(r.id)
+            ? r.copyWith(status: priorStatus[r.id])
+            : r)
+        .toList(growable: false);
+    state = state.copyWith(reviewItems: merged);
   }
 
-  static String _fmtSec(double seconds) {
-    final safe = seconds < 0 ? 0.0 : seconds;
-    final mins = safe ~/ 60;
-    final rem = (safe % 60).floor();
-    return '${mins.toString().padLeft(2, '0')}:${rem.toString().padLeft(2, '0')}';
+  void acceptReviewItem(ReviewItem item) {
+    _replaceSingleWord(item.blockIndex, item.wordIndex, item.suggestedText);
+    state = state.copyWith(
+      reviewItems: state.reviewItems
+          .map((r) => r.id == item.id
+              ? r.copyWith(status: ReviewStatus.accepted)
+              : r)
+          .toList(growable: false),
+    );
+    _scheduleAutoSave();
   }
+
+  void rejectReviewItem(ReviewItem item) {
+    _replaceSingleWord(item.blockIndex, item.wordIndex, item.originalText);
+    state = state.copyWith(
+      reviewItems: state.reviewItems
+          .map((r) => r.id == item.id
+              ? r.copyWith(status: ReviewStatus.rejected)
+              : r)
+          .toList(growable: false),
+    );
+    _scheduleAutoSave();
+  }
+
+  void resolveReviewWithText(ReviewItem item, String editedText) {
+    final trimmed = editedText.trim();
+    if (trimmed.isEmpty) return;
+    _replaceSingleWord(item.blockIndex, item.wordIndex, trimmed);
+    state = state.copyWith(
+      reviewItems: state.reviewItems
+          .map((r) => r.id == item.id
+              ? r.copyWith(suggestedText: trimmed, status: ReviewStatus.edited)
+              : r)
+          .toList(growable: false),
+    );
+    _scheduleAutoSave();
+  }
+
+  Future<void> saveReviewCorrectionToDictionary(
+    ReviewItem item,
+    String correctWord,
+  ) async {
+    await ref.read(dictionaryProvider.notifier).addPair(
+          wrongText: item.originalText,
+          correctText: correctWord,
+          brandKitId: state.brandKitId,
+        );
+    resolveReviewWithText(item, correctWord);
+    _emitToast('Saved "${item.originalText} → $correctWord" to Dictionary.');
+  }
+
+  void _replaceSingleWord(int blockIndex, int wordIndex, String newText) {
+    if (blockIndex < 0 || blockIndex >= state.blocks.length) return;
+    _recordUndoSnapshot();
+    final block = state.blocks[blockIndex];
+    final updatedWords = block.words
+        .map((w) => w.index == wordIndex ? w.copyWith(text: newText) : w)
+        .toList(growable: false);
+    final updatedBlocks = List<CaptionBlock>.from(state.blocks);
+    updatedBlocks[blockIndex] = block.copyWith(words: updatedWords);
+    state = state.copyWith(
+      blocks: updatedBlocks,
+      blocksVersion: state.blocksVersion + 1,
+    );
+  }
+
+  // --- Demo & SRT Import ---
 
   void loadDemoSubtitles() {
+    _recordUndoSnapshot();
     final demoTokens = SttService.loadDemoTokens(
       videoDurationSeconds: state.videoMetadata.durationSeconds,
     );
     final grouped = CaptionEditorLogic.autoGroupTokens(
       demoTokens,
       maxWordsPerBlock: state.style.maxWordsPerBlock,
+      groupingMode: state.style.groupingMode,
     );
     state = state.copyWith(
+      originalAsrTokens: demoTokens,
+      aiCorrectedTokens: demoTokens,
       blocks: grouped,
+      reviewItems: const [],
       transcriptionStage: TranscriptionStage.ready,
       clearStageError: true,
       blocksVersion: state.blocksVersion + 1,
       activeBlockIndex: grouped.isNotEmpty ? 0 : null,
     );
     _emitToast('Loaded Egyptian Arabic demo subtitles.');
+    _scheduleAutoSave();
   }
 
   void importSrtContent(String srtContent) {
@@ -792,18 +1336,24 @@ class EditorNotifier extends Notifier<EditorState> {
       _emitToast('No valid subtitle cues found in SRT file.');
       return;
     }
+    _recordUndoSnapshot();
     final grouped = CaptionEditorLogic.autoGroupTokens(
       parsed,
       maxWordsPerBlock: state.style.maxWordsPerBlock,
+      groupingMode: state.style.groupingMode,
     );
     state = state.copyWith(
+      originalAsrTokens: parsed,
+      aiCorrectedTokens: parsed,
       blocks: grouped,
+      reviewItems: const [],
       transcriptionStage: TranscriptionStage.ready,
       clearStageError: true,
       blocksVersion: state.blocksVersion + 1,
       activeBlockIndex: grouped.isNotEmpty ? 0 : null,
     );
     _emitToast('Imported ${grouped.length} caption blocks from SRT.');
+    _scheduleAutoSave();
   }
 
   Future<void> importSrtBytes(Uint8List bytes) async {
@@ -811,28 +1361,313 @@ class EditorNotifier extends Notifier<EditorState> {
     importSrtContent(content);
   }
 
-  void updateStyle(SubtitleStyleConfig newStyle) {
+  // --- Styling, Templates, Filters, Overlays, Brand Kits ---
+
+  void updateStyle(SubtitleStyleConfig newStyle, {bool recordHistory = true}) {
+    if (recordHistory) _recordUndoSnapshot();
     state = state.copyWith(style: newStyle);
+    _scheduleAutoSave();
+  }
+
+  void applyCaptionPreset(SubtitleStylePreset preset) {
+    _recordUndoSnapshot();
+    final nextStyle = state.style.applyPreset(preset, updateMaxWords: true);
+    state = state.copyWith(style: nextStyle);
+    regroupBlocks(recordHistory: false);
+    ref.read(templatesProvider.notifier).recordRecent(preset.id);
+    ref
+        .read(settingsProvider.notifier)
+        .saveSettings(lastCaptionPresetId: preset.id);
+    _scheduleAutoSave();
+  }
+
+  void applyCommercialTemplate(CommercialTemplate template) {
+    _recordUndoSnapshot();
+    var nextStyle = template.applyToStyle(state.style);
+    if (!state.videoMetadata.isVertical) {
+      nextStyle = nextStyle.copyWith(marginV: 110);
+    }
+
+    final nextOverlays = List<OverlayLayer>.from(state.overlays);
+    if (template.enableOpeningHookSuggestion &&
+        state.openingHookOverlay == null) {
+      nextOverlays.add(
+        OverlayLayer.openingHook(
+          text: OverlayLayer.hookSuggestionsAr.first,
+          durationSeconds: 5.0,
+        ),
+      );
+    }
+
+    state = state.copyWith(
+      style: nextStyle,
+      videoFilter: template.videoFilter,
+      safeZonePlatform: template.recommendedSafeZone,
+      selectedCommercialTemplateId: template.id,
+      overlays: nextOverlays,
+    );
+    regroupBlocks(recordHistory: false);
+    ref.read(templatesProvider.notifier).recordRecent(template.captionPreset.id);
+    ref.read(settingsProvider.notifier).saveSettings(
+          lastCommercialTemplateId: template.id,
+          lastCaptionPresetId: template.captionPreset.id,
+        );
+    _scheduleAutoSave();
+  }
+
+  void applyBrandKit(BrandKit kit) {
+    _recordUndoSnapshot();
+    final comm = CommercialTemplate.fromId(kit.defaultCommercialTemplateId);
+    var nextStyle = comm != null
+        ? comm.applyToStyle(state.style)
+        : state.style;
+    final preset = SubtitleStylePreset.fromId(kit.defaultPresetId);
+    if (preset != null) {
+      nextStyle = nextStyle.applyPreset(preset);
+    }
+    nextStyle = nextStyle.copyWith(
+      font: kit.font,
+      highlightColorArgb: kit.highlightColorArgb,
+      marginV: state.videoMetadata.isVertical ? kit.defaultMarginV : 110,
+    );
+
+    final nextOverlays = state.overlays
+        .where((o) =>
+            o.type != OverlayType.logoWatermark &&
+            o.type != OverlayType.contactInfo)
+        .toList();
+
+    if (kit.logoPath != null && kit.logoPath!.isNotEmpty) {
+      nextOverlays.add(
+        OverlayLayer.logoWatermark(
+          imagePath: kit.logoPath!,
+          posX: kit.watermarkPosX,
+          posY: kit.watermarkPosY,
+          scale: kit.watermarkScale,
+          opacity: kit.watermarkOpacity,
+        ),
+      );
+    }
+    if (kit.formattedContactLine.isNotEmpty) {
+      nextOverlays.add(
+        OverlayLayer.contactInfo(text: kit.formattedContactLine),
+      );
+    }
+
+    state = state.copyWith(
+      brandKitId: kit.id,
+      selectedCommercialTemplateId: kit.defaultCommercialTemplateId,
+      style: nextStyle,
+      videoFilter: kit.defaultFilter,
+      overlays: nextOverlays,
+      exportConfig: state.exportConfig.copyWith(
+        resolution: kit.defaultResolution,
+      ),
+    );
+    _emitToast('Applied Brand Kit: ${kit.name}');
+    _scheduleAutoSave();
+  }
+
+  void updateVideoFilter(VideoFilterConfig filter, {bool recordHistory = true}) {
+    if (recordHistory) _recordUndoSnapshot();
+    state = state.copyWith(videoFilter: filter);
+    _scheduleAutoSave();
+  }
+
+  void updateSafeZonePlatform(SafeZonePlatform platform) {
+    _recordUndoSnapshot();
+    var nextStyle = state.style;
+    if (platform != SafeZonePlatform.none && state.videoMetadata.isVertical) {
+      final minSafeMarginV =
+          SafeZoneMargins.forPlatform(platform).recommendedMarginV();
+      if (nextStyle.marginV < minSafeMarginV) {
+        nextStyle = nextStyle.copyWith(marginV: minSafeMarginV);
+      }
+    }
+    state = state.copyWith(
+      safeZonePlatform: platform,
+      style: nextStyle,
+    );
+    _scheduleAutoSave();
+  }
+
+  void updateExportConfig(ExportConfig config) {
+    state = state.copyWith(exportConfig: config);
+    _scheduleAutoSave();
+  }
+
+  void setOpeningHook({
+    required String text,
+    double? durationSeconds,
+    SubtitleFont? font,
+    int? textColorArgb,
+    int? outlineColorArgb,
+    int? backgroundColorArgb,
+    bool clearBackground = false,
+  }) {
+    _recordUndoSnapshot();
+    final trimmed = text.trim();
+    final existing = state.openingHookOverlay;
+    final list = state.overlays
+        .where((o) => o.type != OverlayType.openingHook)
+        .toList();
+
+    if (trimmed.isNotEmpty) {
+      if (existing != null) {
+        list.add(
+          existing.copyWith(
+            text: trimmed,
+            endSeconds: durationSeconds,
+            clearEndSeconds: durationSeconds == null,
+            font: font,
+            textColorArgb: textColorArgb,
+            outlineColorArgb: outlineColorArgb,
+            backgroundColorArgb: backgroundColorArgb,
+            clearBackground: clearBackground,
+            isVisible: true,
+          ),
+        );
+      } else {
+        list.add(
+          OverlayLayer.openingHook(
+            text: trimmed,
+            durationSeconds: durationSeconds ?? 5.0,
+            entireVideo: durationSeconds == null,
+            font: font ?? state.style.font,
+            textColorArgb: textColorArgb ?? 0xFFFFFFFF,
+            outlineColorArgb: outlineColorArgb ?? 0xFF000000,
+            backgroundColorArgb: backgroundColorArgb,
+          ),
+        );
+      }
+    }
+    state = state.copyWith(overlays: list);
+    _scheduleAutoSave();
+  }
+
+  void togglePromoBadge(String badgeText) {
+    _recordUndoSnapshot();
+    final id = 'badge_${badgeText.hashCode}';
+    final exists = state.overlays.any((o) => o.id == id);
+    final list = List<OverlayLayer>.from(state.overlays);
+    if (exists) {
+      list.removeWhere((o) => o.id == id);
+    } else {
+      list.add(OverlayLayer.promoBadge(id: id, text: badgeText));
+    }
+    state = state.copyWith(overlays: list);
+    _scheduleAutoSave();
+  }
+
+  void setContactOverlay(String text) {
+    _recordUndoSnapshot();
+    final trimmed = text.trim();
+    final existing = state.contactOverlay;
+    final list = state.overlays
+        .where((o) => o.type != OverlayType.contactInfo)
+        .toList();
+    if (trimmed.isNotEmpty) {
+      list.add(
+        existing != null
+            ? existing.copyWith(text: trimmed, isVisible: true)
+            : OverlayLayer.contactInfo(text: trimmed),
+      );
+    }
+    state = state.copyWith(overlays: list);
+    _scheduleAutoSave();
+  }
+
+  void setLogoWatermark({
+    String? imagePath,
+    double? opacity,
+    double? scale,
+    bool remove = false,
+  }) {
+    _recordUndoSnapshot();
+    final existing = state.logoOverlay;
+    final list = state.overlays
+        .where((o) => o.type != OverlayType.logoWatermark)
+        .toList();
+    if (!remove) {
+      final path = imagePath ?? existing?.imagePath;
+      if (path != null && path.isNotEmpty) {
+        list.add(
+          existing != null
+              ? existing.copyWith(
+                  imagePath: path,
+                  opacity: opacity ?? existing.opacity,
+                  scale: scale ?? existing.scale,
+                  isVisible: true,
+                )
+              : OverlayLayer.logoWatermark(
+                  imagePath: path,
+                  opacity: opacity ?? 0.9,
+                  scale: scale ?? 0.18,
+                ),
+        );
+      }
+    }
+    state = state.copyWith(overlays: list);
+    _scheduleAutoSave();
+  }
+
+  void updateOverlayPosition(String overlayId, double posX, double posY) {
+    final list = state.overlays
+        .map((o) => o.id == overlayId ? o.copyWith(posX: posX, posY: posY) : o)
+        .toList(growable: false);
+    state = state.copyWith(overlays: list);
+    _scheduleAutoSave();
   }
 
   void updateMarginV(int newMarginV) {
     final maxResY = state.videoMetadata.isVertical ? 1920 : 1080;
     final clamped = newMarginV.clamp(30, maxResY - 100);
     state = state.copyWith(style: state.style.copyWith(marginV: clamped));
+    _scheduleAutoSave();
   }
 
-  void regroupBlocks() {
+  void updateCaptionPosition(double posXPercent, int newMarginV) {
+    final maxResY = state.videoMetadata.isVertical ? 1920 : 1080;
+    final clampedY = newMarginV.clamp(30, maxResY - 100);
+    final clampedX = posXPercent.clamp(0.15, 0.85);
+    state = state.copyWith(
+      style: state.style.copyWith(posXPercent: clampedX, marginV: clampedY),
+    );
+    _scheduleAutoSave();
+  }
+
+  void updateFontSize(double size) {
+    state = state.copyWith(
+      style: state.style.copyWith(fontSize: size.clamp(36.0, 120.0)),
+    );
+    _scheduleAutoSave();
+  }
+
+  void resetCaptionPosition() {
+    _recordUndoSnapshot();
+    final defaultY = state.videoMetadata.isVertical ? 380 : 110;
+    state = state.copyWith(
+      style: state.style.copyWith(posXPercent: 0.5, marginV: defaultY),
+    );
+    _scheduleAutoSave();
+  }
+
+  void regroupBlocks({bool recordHistory = true}) {
     final flat = CaptionEditorLogic.flattenBlocksToTokens(state.blocks);
     if (flat.isEmpty) return;
+    if (recordHistory) _recordUndoSnapshot();
     final regrouped = CaptionEditorLogic.autoGroupTokens(
       flat,
       maxWordsPerBlock: state.style.maxWordsPerBlock,
+      groupingMode: state.style.groupingMode,
     );
     state = state.copyWith(
       blocks: regrouped,
       blocksVersion: state.blocksVersion + 1,
       activeBlockIndex: regrouped.isNotEmpty ? 0 : null,
     );
+    _rebuildReviewQueue();
+    _scheduleAutoSave();
   }
 
   void setActiveBlock(int? index) {
@@ -845,6 +1680,7 @@ class EditorNotifier extends Notifier<EditorState> {
 
   void updateBlockText(int blockIndex, String editedText) {
     if (blockIndex < 0 || blockIndex >= state.blocks.length) return;
+    _recordUndoSnapshot();
     final updatedBlock = CaptionEditorLogic.updateBlockFromEditableText(
       state.blocks[blockIndex],
       editedText,
@@ -852,6 +1688,7 @@ class EditorNotifier extends Notifier<EditorState> {
     final updatedBlocks = List<CaptionBlock>.from(state.blocks);
     updatedBlocks[blockIndex] = updatedBlock;
     state = state.copyWith(blocks: updatedBlocks);
+    _scheduleAutoSave();
   }
 
   void splitBlock(int blockIndex, int cursorOffset) {
@@ -864,11 +1701,13 @@ class EditorNotifier extends Notifier<EditorState> {
       _emitToast('Need at least 2 words in a block to split.');
       return;
     }
+    _recordUndoSnapshot();
     state = state.copyWith(
       blocks: updated,
       blocksVersion: state.blocksVersion + 1,
       activeBlockIndex: blockIndex,
     );
+    _scheduleAutoSave();
   }
 
   void mergeBlockWithNext(int blockIndex) {
@@ -877,14 +1716,17 @@ class EditorNotifier extends Notifier<EditorState> {
       blockIndex,
     );
     if (identical(updated, state.blocks)) return;
+    _recordUndoSnapshot();
     state = state.copyWith(
       blocks: updated,
       blocksVersion: state.blocksVersion + 1,
       activeBlockIndex: blockIndex,
     );
+    _scheduleAutoSave();
   }
 
   void toggleBlockHighlight(int blockIndex) {
+    _recordUndoSnapshot();
     final updated = CaptionEditorLogic.toggleBlockHighlight(
       state.blocks,
       blockIndex,
@@ -893,15 +1735,75 @@ class EditorNotifier extends Notifier<EditorState> {
       blocks: updated,
       blocksVersion: state.blocksVersion + 1,
     );
+    _scheduleAutoSave();
   }
 
-  Future<void> exportBurnedVideo({double? fallbackDurationSeconds}) async {
+  void shiftAllTimings(double deltaSeconds) {
+    if (state.blocks.isEmpty) return;
+    _recordUndoSnapshot();
+    final shifted = CaptionEditorLogic.shiftAllTimings(
+      state.blocks,
+      deltaSeconds,
+      videoDurationSeconds: state.videoMetadata.durationSeconds,
+    );
+    state = state.copyWith(
+      blocks: shifted,
+      blocksVersion: state.blocksVersion + 1,
+    );
+    _scheduleAutoSave();
+  }
+
+  void updateBlockTiming(int blockIndex, double newStart, double newEnd) {
+    _recordUndoSnapshot();
+    final updated = CaptionEditorLogic.updateBlockTiming(
+      state.blocks,
+      blockIndex,
+      newStart,
+      newEnd,
+      videoDurationSeconds: state.videoMetadata.durationSeconds,
+    );
+    state = state.copyWith(
+      blocks: updated,
+      blocksVersion: state.blocksVersion + 1,
+    );
+    _scheduleAutoSave();
+  }
+
+  Future<void> scanSilences() async {
+    final videoPath = state.videoPath;
+    if (videoPath == null || state.isScanningSilences) return;
+    state = state.copyWith(isScanningSilences: true);
+    try {
+      final silences = await _ffmpegService.detectSilences(videoPath: videoPath);
+      state = state.copyWith(
+        silenceSuggestions: silences,
+        isScanningSilences: false,
+      );
+      _emitToast(
+        silences.isEmpty
+            ? 'No long silent pauses detected.'
+            : 'Found ${silences.length} pause segments.',
+      );
+    } catch (_) {
+      state = state.copyWith(isScanningSilences: false);
+    }
+  }
+
+  // --- Export (MP4, 5s Preview MP4, .SRT, .ASS) ---
+
+  Future<void> exportBurnedVideo({
+    double? fallbackDurationSeconds,
+    bool preview5sOnly = false,
+    double previewStartSeconds = 0.0,
+  }) async {
     final videoPath = state.videoPath;
     if (videoPath == null) return;
-    if (state.blocks.isEmpty) {
+    if (state.blocks.isEmpty && state.overlays.isEmpty) {
       _emitToast('Add or transcribe subtitles before exporting.');
       return;
     }
+
+    await flushAutoSave();
 
     state = state.copyWith(
       isExporting: true,
@@ -914,21 +1816,61 @@ class EditorNotifier extends Notifier<EditorState> {
     try {
       final fontsDir = await ensureFontsReady();
       final tempDir = await getTemporaryDirectory();
+      final docsDir = await getApplicationDocumentsDirectory();
       final stamp = DateTime.now().millisecondsSinceEpoch;
-      final assPath = '${tempDir.path}/reelssub_$stamp.ass';
-      final outputPath = '${tempDir.path}/ReelsSub_$stamp.mp4';
+
+      final duration = state.videoMetadata.durationSeconds > 0
+          ? state.videoMetadata.durationSeconds
+          : (fallbackDurationSeconds ?? 10.0);
+
+      final format = preview5sOnly
+          ? ExportFormat.burnedMp4
+          : state.exportConfig.format;
+
+      if (format == ExportFormat.srtOnly) {
+        final srtContent = AssGenerator.generateSrt(
+          state.blocks,
+          numeralStyle: state.style.numeralStyle,
+        );
+        final srtOut = '${docsDir.path}/${state.projectName}_$stamp.srt';
+        await File(srtOut).writeAsString(srtContent, encoding: utf8, flush: true);
+        state = state.copyWith(
+          isExporting: false,
+          exportProgress: 1.0,
+          exportedVideoPath: srtOut,
+          savedToGallery: false,
+        );
+        return;
+      }
 
       final assContent = AssGenerator.generateAss(
         blocks: state.blocks,
         style: state.style,
         videoWidth: state.videoMetadata.displayWidth,
         videoHeight: state.videoMetadata.displayHeight,
+        overlays: state.overlays,
+        videoDurationSeconds: duration,
       );
+
+      if (format == ExportFormat.assOnly) {
+        final assOut = '${docsDir.path}/${state.projectName}_$stamp.ass';
+        await File(assOut).writeAsString(assContent, encoding: utf8, flush: true);
+        state = state.copyWith(
+          isExporting: false,
+          exportProgress: 1.0,
+          exportedVideoPath: assOut,
+          savedToGallery: false,
+        );
+        return;
+      }
+
+      final assPath = '${tempDir.path}/reelssub_$stamp.ass';
+      final outputPath = '${tempDir.path}/ReelsSub_$stamp.mp4';
       await File(assPath).writeAsString(assContent, encoding: utf8, flush: true);
 
-      final duration = state.videoMetadata.durationSeconds > 0
-          ? state.videoMetadata.durationSeconds
-          : (fallbackDurationSeconds ?? 10.0);
+      final logoOverlays = state.overlays
+          .where((o) => o.isVisible && o.type == OverlayType.logoWatermark)
+          .toList(growable: false);
 
       await _ffmpegService.burnSubtitles(
         inputVideoPath: videoPath,
@@ -936,17 +1878,25 @@ class EditorNotifier extends Notifier<EditorState> {
         fontsDir: fontsDir,
         outputVideoPath: outputPath,
         totalDurationSeconds: duration,
+        videoFilter: state.videoFilter,
+        logoOverlays: logoOverlays,
+        exportConfig: state.exportConfig,
+        metadata: state.videoMetadata,
+        previewStartSeconds: preview5sOnly ? previewStartSeconds : null,
+        previewDurationSeconds: preview5sOnly ? 5.0 : null,
         onProgress: (p) {
           state = state.copyWith(exportProgress: p);
         },
       );
 
       var gallerySaved = false;
-      try {
-        await Gal.putVideo(outputPath, album: 'ReelsSub');
-        gallerySaved = true;
-      } catch (e) {
-        _emitToast('Exported MP4, but gallery save failed: $e');
+      if (!preview5sOnly) {
+        try {
+          await Gal.putVideo(outputPath, album: 'ReelsSub');
+          gallerySaved = true;
+        } catch (e) {
+          _emitToast('Exported MP4, but gallery save failed: $e');
+        }
       }
 
       state = state.copyWith(
@@ -954,7 +1904,11 @@ class EditorNotifier extends Notifier<EditorState> {
         exportProgress: 1.0,
         exportedVideoPath: outputPath,
         savedToGallery: gallerySaved,
+        exportCount: preview5sOnly ? state.exportCount : state.exportCount + 1,
       );
+      if (!preview5sOnly) {
+        await flushAutoSave();
+      }
     } catch (e) {
       state = state.copyWith(
         isExporting: false,
@@ -987,6 +1941,22 @@ class EditorNotifier extends Notifier<EditorState> {
       toastMessage: message,
       toastNonce: state.toastNonce + 1,
     );
+  }
+
+  static Future<void> _safeDeleteFile(String path) async {
+    try {
+      final f = File(path);
+      if (await f.exists()) {
+        await f.delete();
+      }
+    } catch (_) {}
+  }
+
+  static String _fmtSec(double seconds) {
+    final safe = seconds < 0 ? 0.0 : seconds;
+    final mins = safe ~/ 60;
+    final rem = (safe % 60).floor();
+    return '${mins.toString().padLeft(2, '0')}:${rem.toString().padLeft(2, '0')}';
   }
 }
 

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:reels_sub/l10n/app_localizations.dart';
 import 'package:reels_sub/models/transcription_report.dart';
 import 'package:reels_sub/providers/editor_provider.dart';
 
@@ -64,7 +65,7 @@ class _PipelineInspectorSheet extends ConsumerWidget {
                           const SizedBox(height: 2),
                           Text(
                             state.isTranscribing
-                                ? '${state.transcriptionStage.label} (${_fmtElapsed(state.transcriptionElapsedSec)})'
+                                ? '${state.transcriptionStage.label(isArabic: context.l10n.isArabic)} (${_fmtElapsed(state.transcriptionElapsedSec)})'
                                 : (report != null
                                     ? 'Elapsed: ${_fmtElapsed(state.transcriptionElapsedSec)} • ${report.stage1WordCount} words'
                                     : 'No transcription run recorded yet.'),
