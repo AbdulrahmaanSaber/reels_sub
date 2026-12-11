@@ -40,7 +40,7 @@ jobs:
         run: |
           mkdir -p ci-logs
           set -o pipefail
-          flutter test -r expanded | tee ci-logs/flutter_test.txt
+          timeout 180s flutter test -r expanded --timeout=30s | tee ci-logs/flutter_test.txt
 
       - name: Ensure Android CMake 3.22.1 for native Whisper
         run: |

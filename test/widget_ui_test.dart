@@ -40,6 +40,12 @@ Widget _buildTestApp({
   return ProviderScope(child: app);
 }
 
+Future<void> _pumpFrames(WidgetTester tester) async {
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 100));
+  await tester.pump(const Duration(milliseconds: 250));
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -47,7 +53,8 @@ void main() {
     SharedPreferences.setMockInitialValues({});
   });
 
-  testWidgets('HomeScreen renders cleanly in Arabic RTL on small 360x640 screen without overflow',
+  testWidgets(
+      'HomeScreen renders cleanly in Arabic RTL on small 360x640 screen without overflow',
       (tester) async {
     tester.view.physicalSize = const Size(360, 640);
     tester.view.devicePixelRatio = 1.0;
@@ -61,7 +68,7 @@ void main() {
     addTearDown(() => FlutterError.onError = prevOnError);
 
     await tester.pumpWidget(_buildTestApp(child: const HomeScreen()));
-    await tester.pumpAndSettle();
+    await _pumpFrames(tester);
 
     expect(find.text('ReelsSub'), findsOneWidget);
     expect(find.text('فيديو جديد'), findsOneWidget);
@@ -69,13 +76,14 @@ void main() {
 
     // Switch UI language to English via top action button
     await tester.tap(find.text('EN'));
-    await tester.pumpAndSettle();
+    await _pumpFrames(tester);
     expect(find.text('New Video'), findsOneWidget);
 
     expect(errors, isEmpty);
   });
 
-  testWidgets('EditorScreen switches Quick Mode (4 tabs) to Pro Mode (6 tabs) keeping edits and presets',
+  testWidgets(
+      'EditorScreen switches Quick Mode (4 tabs) to Pro Mode (6 tabs) keeping edits and presets',
       (tester) async {
     tester.view.physicalSize = const Size(360, 640);
     tester.view.devicePixelRatio = 1.0;
@@ -101,7 +109,7 @@ void main() {
         child: const EditorScreen(),
       ),
     );
-    await tester.pumpAndSettle();
+    await _pumpFrames(tester);
 
     // Quick Mode starts with 4 tabs
     expect(find.byType(Tab), findsNWidgets(4));
@@ -109,7 +117,7 @@ void main() {
     // Tap commercial template 'عروض الشارع والمحلات' in Templates tab
     expect(find.text('عروض الشارع والمحلات'), findsOneWidget);
     await tester.tap(find.text('عروض الشارع والمحلات'));
-    await tester.pumpAndSettle();
+    await _pumpFrames(tester);
     expect(
       container.read(editorProvider).selectedCommercialTemplateId,
       'street_offers',
@@ -129,9 +137,9 @@ void main() {
 
     // Switch to Filters tab and tap Warm Fresh
     await tester.tap(find.text('الفلاتر'));
-    await tester.pumpAndSettle();
+    await _pumpFrames(tester);
     await tester.tap(find.text(VideoFilterPreset.warmFresh.labelAr));
-    await tester.pumpAndSettle();
+    await _pumpFrames(tester);
     expect(
       container.read(editorProvider).videoFilter.preset,
       VideoFilterPreset.warmFresh,
@@ -139,7 +147,7 @@ void main() {
 
     // Switch Quick Mode -> Pro Mode and confirm 6 tabs & preserved blocks
     await tester.tap(find.text('الوضع الاحترافي'));
-    await tester.pumpAndSettle();
+    await _pumpFrames(tester);
     expect(find.byType(Tab), findsNWidgets(6));
     expect(container.read(editorProvider).blocks.length, initialBlocksCount);
     expect(
@@ -147,10 +155,13 @@ void main() {
       VideoFilterPreset.warmFresh,
     );
 
+    // Advance beyond 800ms autosave debounce timer before teardown
+    await tester.pump(const Duration(seconds: 1));
     expect(errors, isEmpty);
   });
 
-  testWidgets('ExportDialog shows resolutions, formats, and unresolved price warning when project is reopened',
+  testWidgets(
+      'ExportDialog shows resolutions, formats, and unresolved price warning when project is reopened',
       (tester) async {
     tester.view.physicalSize = const Size(360, 640);
     tester.view.devicePixelRatio = 1.0;
@@ -191,7 +202,9 @@ void main() {
       updatedAtMs: 200,
     );
 
-    await container.read(editorProvider.notifier).openProject(savedProject);
+    await tester.runAsync(
+      () => container.read(editorProvider.notifier).openProject(savedProject),
+    );
     expect(container.read(editorProvider).unresolvedHighReviewCount, greaterThan(0));
 
     await tester.pumpWidget(
@@ -205,7 +218,7 @@ void main() {
         ),
       ),
     );
-    await tester.pumpAndSettle();
+    await _pumpFrames(tester);
 
     // Non-blocking warning and export format/resolution options present
     expect(find.textContaining('أسعار أو أرقام'), findsOneWidget);
