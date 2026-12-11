@@ -126,10 +126,13 @@ class LocalWhisperService {
   }
 
   /// Runs on-device `whisper.cpp` transcription on a 16 kHz mono PCM WAV file.
+  /// Pass [timeOffsetSeconds] when transcribing a sliced chunk so timestamps
+  /// align cleanly with the full video timeline.
   Future<List<WordToken>> transcribeWav({
     required String wavPath,
     required OfflineWhisperModel model,
     int threads = 4,
+    double timeOffsetSeconds = 0.0,
   }) async {
     final modelPath = await getModelFilePath(model);
     if (!await isModelDownloaded(model)) {
@@ -163,16 +166,23 @@ class LocalWhisperService {
         .toList(growable: false);
 
     if (rawSegments.isEmpty && response.text.trim().isNotEmpty) {
-      return segmentsToWordTokens([
-        (
-          from: Duration.zero,
-          to: const Duration(seconds: 4),
-          text: response.text,
-        ),
-      ]);
+      return segmentsToWordTokens(
+        [
+          (
+            from: Duration.zero,
+            to: const Duration(seconds: 4),
+            text: response.text,
+          ),
+        ],
+        timeOffsetSeconds: timeOffsetSeconds,
+      );
     }
 
-    return segmentsToWordTokens(rawSegments, promptHint: _egyptianPrompt);
+    return segmentsToWordTokens(
+      rawSegments,
+      promptHint: _egyptianPrompt,
+      timeOffsetSeconds: timeOffsetSeconds,
+    );
   }
 
   /// Converts timed Whisper segments into word-level [WordToken]s and applies
@@ -180,6 +190,7 @@ class LocalWhisperService {
   static List<WordToken> segmentsToWordTokens(
     List<({Duration from, Duration to, String text})> segments, {
     String? promptHint,
+    double timeOffsetSeconds = 0.0,
   }) {
     final tokens = <WordToken>[];
 
@@ -191,8 +202,8 @@ class LocalWhisperService {
           .toList();
       if (words.isEmpty) continue;
 
-      final segStart = seg.from.inMilliseconds / 1000.0;
-      final rawEnd = seg.to.inMilliseconds / 1000.0;
+      final segStart = timeOffsetSeconds + (seg.from.inMilliseconds / 1000.0);
+      final rawEnd = timeOffsetSeconds + (seg.to.inMilliseconds / 1000.0);
       final minSpan = words.length * 0.12;
       final segEnd = rawEnd > segStart + minSpan ? rawEnd : segStart + minSpan;
       final totalSpan = segEnd - segStart;

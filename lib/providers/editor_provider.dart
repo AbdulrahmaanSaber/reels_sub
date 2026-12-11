@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -8,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:reels_sub/models/caption_block.dart';
 import 'package:reels_sub/models/offline_whisper_model.dart';
 import 'package:reels_sub/models/subtitle_style_config.dart';
+import 'package:reels_sub/models/transcription_report.dart';
 import 'package:reels_sub/models/word_token.dart';
 import 'package:reels_sub/providers/settings_provider.dart';
 import 'package:reels_sub/services/ass_generator.dart';
@@ -70,6 +73,10 @@ class EditorState {
     this.style = const SubtitleStyleConfig(),
     this.transcriptionStage = TranscriptionStage.idle,
     this.stageError,
+    this.transcriptionProgress,
+    this.transcriptionElapsedSec = 0,
+    this.transcriptionReport,
+    this.isPreview5sResult = false,
     this.toastMessage,
     this.toastNonce = 0,
     this.isExporting = false,
@@ -91,6 +98,10 @@ class EditorState {
   final SubtitleStyleConfig style;
   final TranscriptionStage transcriptionStage;
   final String? stageError;
+  final double? transcriptionProgress;
+  final int transcriptionElapsedSec;
+  final TranscriptionReport? transcriptionReport;
+  final bool isPreview5sResult;
   final String? toastMessage;
   final int toastNonce;
   final bool isExporting;
@@ -120,6 +131,12 @@ class EditorState {
     TranscriptionStage? transcriptionStage,
     String? stageError,
     bool clearStageError = false,
+    double? transcriptionProgress,
+    bool clearTranscriptionProgress = false,
+    int? transcriptionElapsedSec,
+    TranscriptionReport? transcriptionReport,
+    bool clearTranscriptionReport = false,
+    bool? isPreview5sResult,
     String? toastMessage,
     int? toastNonce,
     bool? isExporting,
@@ -145,6 +162,15 @@ class EditorState {
       style: style ?? this.style,
       transcriptionStage: transcriptionStage ?? this.transcriptionStage,
       stageError: clearStageError ? null : (stageError ?? this.stageError),
+      transcriptionProgress: clearTranscriptionProgress
+          ? null
+          : (transcriptionProgress ?? this.transcriptionProgress),
+      transcriptionElapsedSec:
+          transcriptionElapsedSec ?? this.transcriptionElapsedSec,
+      transcriptionReport: clearTranscriptionReport
+          ? null
+          : (transcriptionReport ?? this.transcriptionReport),
+      isPreview5sResult: isPreview5sResult ?? this.isPreview5sResult,
       toastMessage: toastMessage ?? this.toastMessage,
       toastNonce: toastNonce ?? this.toastNonce,
       isExporting: isExporting ?? this.isExporting,
@@ -175,13 +201,56 @@ class EditorNotifier extends Notifier<EditorState> {
   final GeminiProofreadService _geminiService = GeminiProofreadService();
   final LocalWhisperService _localWhisperService = LocalWhisperService();
 
+  Timer? _elapsedTimer;
+  bool _cancelOfflineRequested = false;
+
   @override
   EditorState build() {
+    ref.onDispose(() {
+      _elapsedTimer?.cancel();
+      _elapsedTimer = null;
+    });
     Future.microtask(() async {
       await ensureFontsReady();
       await refreshDownloadedModels();
     });
     return const EditorState();
+  }
+
+  void _startElapsedTimer() {
+    _elapsedTimer?.cancel();
+    state = state.copyWith(transcriptionElapsedSec: 0);
+    _elapsedTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      state = state.copyWith(
+        transcriptionElapsedSec: state.transcriptionElapsedSec + 1,
+      );
+    });
+  }
+
+  void _stopElapsedTimer() {
+    _elapsedTimer?.cancel();
+    _elapsedTimer = null;
+  }
+
+  void _appendLog(String message) {
+    final report = state.transcriptionReport;
+    if (report == null) return;
+    final now = DateTime.now();
+    final hh = now.hour.toString().padLeft(2, '0');
+    final mm = now.minute.toString().padLeft(2, '0');
+    final ss = now.second.toString().padLeft(2, '0');
+    final entry = '[$hh:$mm:$ss] $message';
+    state = state.copyWith(
+      transcriptionReport: report.copyWith(
+        logs: [...report.logs, entry],
+      ),
+    );
+  }
+
+  void cancelOfflineTranscription() {
+    if (!state.isTranscribing) return;
+    _cancelOfflineRequested = true;
+    _appendLog('Cancellation requested — stopping after current chunk...');
   }
 
   Future<String> ensureFontsReady() async {
@@ -256,6 +325,10 @@ class EditorNotifier extends Notifier<EditorState> {
       style: state.style.copyWith(marginV: defaultMarginV),
       transcriptionStage: TranscriptionStage.idle,
       clearStageError: true,
+      clearTranscriptionProgress: true,
+      transcriptionElapsedSec: 0,
+      clearTranscriptionReport: true,
+      isPreview5sResult: false,
       clearExportedVideoPath: true,
       clearExportError: true,
       savedToGallery: false,
@@ -276,10 +349,24 @@ class EditorNotifier extends Notifier<EditorState> {
     }
   }
 
+  /// Transcribes only the first 5 seconds offline so the user can quickly test
+  /// how well the selected Whisper model handles their Egyptian dialect/noise.
+  Future<void> runOfflineQuickPreview5s() async {
+    final videoPath = state.videoPath;
+    if (videoPath == null) return;
+    final settings = ref.read(settingsProvider);
+    await _runOfflinePipeline(
+      videoPath,
+      settings,
+      previewOnlySeconds: 5.0,
+    );
+  }
+
   Future<void> _runOfflinePipeline(
     String videoPath,
-    AppSettings settings,
-  ) async {
+    AppSettings settings, {
+    double? previewOnlySeconds,
+  }) async {
     final model = settings.offlineModel;
     final downloaded = await _localWhisperService.isModelDownloaded(model);
     if (!downloaded) {
@@ -289,37 +376,152 @@ class EditorNotifier extends Notifier<EditorState> {
       return;
     }
 
+    _cancelOfflineRequested = false;
+    final isPreview = previewOnlySeconds != null;
+    final videoDur = state.videoMetadata.durationSeconds;
+    final effectiveDuration = isPreview
+        ? (videoDur > 0
+            ? math.min(previewOnlySeconds, videoDur)
+            : previewOnlySeconds)
+        : videoDur;
+    const chunkSeconds = 20.0;
+    final totalChunks = (!isPreview && effectiveDuration > 25.0)
+        ? (effectiveDuration / chunkSeconds).ceil()
+        : 1;
+
+    _startElapsedTimer();
+    state = state.copyWith(
+      transcriptionStage: TranscriptionStage.extractingAudio,
+      clearStageError: true,
+      transcriptionProgress: 0.0,
+      isPreview5sResult: isPreview,
+      transcriptionReport: TranscriptionReport(
+        modeLabel: isPreview
+            ? 'Offline 5s Preview (${model.displayName})'
+            : 'Offline (${model.displayName})',
+        isPreview5s: isPreview,
+        stage1Engine: 'Offline Whisper ${model.displayName}',
+        stage1Outcome: StageOutcome.running,
+        stage2Engine: 'Local Egyptian Normalizer',
+        stage2Outcome: StageOutcome.pending,
+      ),
+    );
+
+    _appendLog(
+      isPreview
+          ? 'Starting 5s offline preview with ${model.displayName}...'
+          : 'Starting offline transcription ($totalChunks chunks) with ${model.displayName}...',
+    );
+
+    final overallWatch = Stopwatch()..start();
+    final tempDir = await getTemporaryDirectory();
+    final allRawTokens = <WordToken>[];
+
     try {
-      state = state.copyWith(
-        transcriptionStage: TranscriptionStage.extractingAudio,
-        clearStageError: true,
-      );
+      for (var chunkIdx = 0; chunkIdx < totalChunks; chunkIdx++) {
+        if (_cancelOfflineRequested) {
+          _appendLog('Stopped by user before chunk ${chunkIdx + 1}.');
+          break;
+        }
 
-      final tempDir = await getTemporaryDirectory();
-      final wavPath =
-          '${tempDir.path}/reelssub_audio_${DateTime.now().millisecondsSinceEpoch}.wav';
-      await _ffmpegService.extractAudioToWav(
-        videoPath: videoPath,
-        outputWavPath: wavPath,
-      );
+        final chunkStart = totalChunks == 1 ? 0.0 : chunkIdx * chunkSeconds;
+        final double? chunkDur;
+        if (isPreview) {
+          chunkDur = effectiveDuration;
+        } else if (totalChunks == 1) {
+          chunkDur = null;
+        } else {
+          chunkDur = math.min(chunkSeconds, effectiveDuration - chunkStart);
+          if (chunkDur <= 0.1) break;
+        }
 
-      state = state.copyWith(
-        transcriptionStage: TranscriptionStage.transcribingOfflineWhisper,
-      );
+        state = state.copyWith(
+          transcriptionStage: TranscriptionStage.extractingAudio,
+          transcriptionProgress: (chunkIdx / totalChunks).clamp(0.0, 0.99),
+        );
 
-      final rawTokens = await _localWhisperService.transcribeWav(
-        wavPath: wavPath,
-        model: model,
-      );
+        final chunkEnd = chunkDur == null
+            ? effectiveDuration
+            : chunkStart + chunkDur;
+        _appendLog(
+          '[Chunk ${chunkIdx + 1}/$totalChunks] Extracting audio '
+          '${_fmtSec(chunkStart)} -> ${_fmtSec(chunkEnd)} (16kHz WAV)...',
+        );
+
+        final wavPath =
+            '${tempDir.path}/reelssub_c${chunkIdx}_${DateTime.now().millisecondsSinceEpoch}.wav';
+        await _ffmpegService.extractAudioToWav(
+          videoPath: videoPath,
+          outputWavPath: wavPath,
+          startSeconds: chunkStart > 0 ? chunkStart : null,
+          durationSeconds: chunkDur,
+        );
+
+        if (_cancelOfflineRequested) {
+          await _safeDeleteFile(wavPath);
+          break;
+        }
+
+        state = state.copyWith(
+          transcriptionStage: TranscriptionStage.transcribingOfflineWhisper,
+          transcriptionProgress:
+              ((chunkIdx + 0.15) / totalChunks).clamp(0.0, 0.99),
+        );
+        _appendLog(
+          '[Chunk ${chunkIdx + 1}/$totalChunks] Running on-device Whisper (${model.displayName})...',
+        );
+
+        final chunkWatch = Stopwatch()..start();
+        final chunkTokens = await _localWhisperService.transcribeWav(
+          wavPath: wavPath,
+          model: model,
+          timeOffsetSeconds: chunkStart,
+        );
+        chunkWatch.stop();
+        await _safeDeleteFile(wavPath);
+
+        for (final t in chunkTokens) {
+          allRawTokens.add(
+            t.copyWith(index: allRawTokens.length),
+          );
+        }
+
+        final chunkElapsedSec =
+            (chunkWatch.elapsedMilliseconds / 1000.0).toStringAsFixed(1);
+        final previewSnippet = chunkTokens.take(6).map((e) => e.text).join(' ');
+        _appendLog(
+          '[Chunk ${chunkIdx + 1}/$totalChunks] Done in ${chunkElapsedSec}s '
+          '(${chunkTokens.length} words): "$previewSnippet"',
+        );
+
+        state = state.copyWith(
+          transcriptionProgress: ((chunkIdx + 1) / totalChunks).clamp(0.0, 1.0),
+        );
+      }
+
+      if (allRawTokens.isEmpty) {
+        throw Exception('No recognizable Arabic speech found offline.');
+      }
 
       state = state.copyWith(
         transcriptionStage: TranscriptionStage.normalizingEgyptian,
       );
+      _appendLog(
+        'Applying local Egyptian dialect normalizer to ${allRawTokens.length} words...',
+      );
 
-      final tokens = EgyptianDialectNormalizer.normalizeTokens(rawTokens);
-      if (tokens.isEmpty) {
-        throw Exception('No recognizable Arabic speech found offline.');
-      }
+      final tokens = EgyptianDialectNormalizer.normalizeTokens(allRawTokens);
+      final diffs = TranscriptionReport.computeDiffs(allRawTokens, tokens);
+      overallWatch.stop();
+      final totalElapsedSec = overallWatch.elapsedMilliseconds / 1000.0;
+
+      final rawJoined = allRawTokens.map((t) => t.text).join(' ');
+      final finalJoined = tokens.map((t) => t.text).join(' ');
+
+      _appendLog(
+        'Completed in ${totalElapsedSec.toStringAsFixed(1)}s: '
+        '${tokens.length} words, ${diffs.length} dialect fixes applied.',
+      );
 
       final grouped = CaptionEditorLogic.autoGroupTokens(
         tokens,
@@ -329,15 +531,42 @@ class EditorNotifier extends Notifier<EditorState> {
       state = state.copyWith(
         blocks: grouped,
         transcriptionStage: TranscriptionStage.ready,
+        transcriptionProgress: 1.0,
+        isPreview5sResult: isPreview,
+        transcriptionReport: state.transcriptionReport?.copyWith(
+          stage1Outcome: StageOutcome.success,
+          stage1DurationSec: totalElapsedSec,
+          stage1WordCount: allRawTokens.length,
+          stage1RawText: rawJoined,
+          stage2Outcome: StageOutcome.success,
+          stage2FinalText: finalJoined,
+          wordDiffs: diffs,
+        ),
         blocksVersion: state.blocksVersion + 1,
         activeBlockIndex: grouped.isNotEmpty ? 0 : null,
       );
+
+      _emitToast(
+        isPreview
+            ? '5s preview done in ${totalElapsedSec.toStringAsFixed(1)}s '
+                '(${tokens.length} words) with ${model.displayName}.'
+            : 'Offline transcription done in ${totalElapsedSec.toStringAsFixed(1)}s.',
+      );
     } catch (e) {
+      overallWatch.stop();
+      _appendLog('ERROR: $e');
       state = state.copyWith(
         transcriptionStage: TranscriptionStage.error,
         stageError: e.toString(),
+        clearTranscriptionProgress: true,
+        transcriptionReport: state.transcriptionReport?.copyWith(
+          stage1Outcome: StageOutcome.failed,
+          stage1Error: e.toString(),
+        ),
       );
       _emitToast('Offline transcription failed: $e');
+    } finally {
+      _stopElapsedTimer();
     }
   }
 
@@ -352,12 +581,25 @@ class EditorNotifier extends Notifier<EditorState> {
       return;
     }
 
-    try {
-      state = state.copyWith(
-        transcriptionStage: TranscriptionStage.extractingAudio,
-        clearStageError: true,
-      );
+    _startElapsedTimer();
+    state = state.copyWith(
+      transcriptionStage: TranscriptionStage.extractingAudio,
+      clearStageError: true,
+      clearTranscriptionProgress: true,
+      isPreview5sResult: false,
+      transcriptionReport: TranscriptionReport(
+        modeLabel: 'Online (Groq + Gemini)',
+        stage1Engine: 'Groq whisper-large-v3-turbo',
+        stage1Outcome: StageOutcome.running,
+        stage2Engine: (settings.geminiAutoFixEnabled && settings.hasGeminiKey)
+            ? 'Gemini (${settings.geminiModel})'
+            : 'Local Egyptian Normalizer',
+        stage2Outcome: StageOutcome.pending,
+      ),
+    );
+    _appendLog('Extracting 16kHz mono MP3 audio from video...');
 
+    try {
       final tempDir = await getTemporaryDirectory();
       final mp3Path =
           '${tempDir.path}/reelssub_audio_${DateTime.now().millisecondsSinceEpoch}.mp3';
@@ -366,40 +608,122 @@ class EditorNotifier extends Notifier<EditorState> {
         outputMp3Path: mp3Path,
       );
 
+      final mp3SizeKb = (await File(mp3Path).length() / 1024).round();
+      _appendLog('Extracted MP3 ($mp3SizeKb KB). Sending to Groq Whisper...');
+
       state = state.copyWith(
         transcriptionStage: TranscriptionStage.transcribingGroq,
       );
 
-      List<WordToken> tokens = await _sttService.transcribeAudio(
+      final groqWatch = Stopwatch()..start();
+      final rawTokens = await _sttService.transcribeAudio(
         audioPath: mp3Path,
         apiKey: settings.groqApiKey,
       );
+      groqWatch.stop();
+      final groqSec = groqWatch.elapsedMilliseconds / 1000.0;
+      final rawTextJoined = rawTokens.map((t) => t.text).join(' ');
 
+      _appendLog(
+        'Groq succeeded in ${groqSec.toStringAsFixed(1)}s: ${rawTokens.length} words.',
+      );
+
+      state = state.copyWith(
+        transcriptionReport: state.transcriptionReport?.copyWith(
+          stage1Outcome: StageOutcome.success,
+          stage1DurationSec: groqSec,
+          stage1WordCount: rawTokens.length,
+          stage1RawText: rawTextJoined,
+        ),
+      );
+
+      List<WordToken> tokens = rawTokens;
       if (settings.geminiAutoFixEnabled && settings.hasGeminiKey) {
         state = state.copyWith(
           transcriptionStage: TranscriptionStage.polishingGemini,
+          transcriptionReport: state.transcriptionReport?.copyWith(
+            stage2Outcome: StageOutcome.running,
+          ),
         );
+        _appendLog(
+          'Sending ${rawTokens.length} words'
+          '${settings.geminiSendAudio ? ' + MP3 audio' : ''} to Gemini (${settings.geminiModel})...',
+        );
+
         final proofread = await _geminiService.proofread(
-          tokens: tokens,
+          tokens: rawTokens,
           apiKey: settings.geminiApiKey,
           modelId: settings.geminiModel,
           audioMp3Path: settings.geminiSendAudio ? mp3Path : null,
         );
         tokens = proofread.tokens;
+
+        if (proofread.retriedTextOnly) {
+          _appendLog(
+            'Gemini returned HTTP 429 with audio attached — retried text-only.',
+          );
+        }
+
         if (proofread.resolvedModelId != null &&
             proofread.resolvedModelId != settings.geminiModel) {
           await ref
               .read(settingsProvider.notifier)
               .updateGeminiModel(proofread.resolvedModelId!);
+          _appendLog(
+            'Auto-switched Gemini model to ${proofread.resolvedModelId}.',
+          );
           _emitToast(
             'Auto-switched Gemini model to ${proofread.resolvedModelId}.',
           );
         } else if (!proofread.applied && proofread.fallbackReason != null) {
+          _appendLog(
+            'Gemini fallback (HTTP ${proofread.httpStatusCode ?? '-'}): '
+            '${proofread.errorDetail ?? proofread.fallbackReason}',
+          );
           _emitToast(proofread.fallbackReason!);
         }
+
+        final diffs = TranscriptionReport.computeDiffs(rawTokens, tokens);
+        final finalTextJoined = tokens.map((t) => t.text).join(' ');
+        if (proofread.applied) {
+          _appendLog(
+            'Gemini applied (${proofread.resolvedModelId ?? settings.geminiModel}) '
+            'in ${(proofread.durationSeconds ?? 0).toStringAsFixed(1)}s: '
+            '${diffs.length} words refined.',
+          );
+        }
+
+        state = state.copyWith(
+          transcriptionReport: state.transcriptionReport?.copyWith(
+            stage2Engine:
+                'Gemini (${proofread.resolvedModelId ?? settings.geminiModel})',
+            stage2Outcome: proofread.applied
+                ? StageOutcome.success
+                : StageOutcome.fallback,
+            stage2HttpCode: proofread.httpStatusCode,
+            stage2ErrorDetail: proofread.errorDetail ?? proofread.fallbackReason,
+            stage2DurationSec: proofread.durationSeconds,
+            stage2FinalText: finalTextJoined,
+            wordDiffs: diffs,
+          ),
+        );
       } else {
-        tokens = EgyptianDialectNormalizer.normalizeTokens(tokens);
+        tokens = EgyptianDialectNormalizer.normalizeTokens(rawTokens);
+        final diffs = TranscriptionReport.computeDiffs(rawTokens, tokens);
+        final finalTextJoined = tokens.map((t) => t.text).join(' ');
+        _appendLog(
+          'Gemini disabled/no key; local Egyptian normalizer updated ${diffs.length} words.',
+        );
+        state = state.copyWith(
+          transcriptionReport: state.transcriptionReport?.copyWith(
+            stage2Outcome: StageOutcome.skipped,
+            stage2FinalText: finalTextJoined,
+            wordDiffs: diffs,
+          ),
+        );
       }
+
+      await _safeDeleteFile(mp3Path);
 
       final grouped = CaptionEditorLogic.autoGroupTokens(
         tokens,
@@ -413,12 +737,35 @@ class EditorNotifier extends Notifier<EditorState> {
         activeBlockIndex: grouped.isNotEmpty ? 0 : null,
       );
     } catch (e) {
+      _appendLog('ERROR: $e');
       state = state.copyWith(
         transcriptionStage: TranscriptionStage.error,
         stageError: e.toString(),
+        transcriptionReport: state.transcriptionReport?.copyWith(
+          stage1Outcome: StageOutcome.failed,
+          stage1Error: e.toString(),
+        ),
       );
       _emitToast('Transcription failed: $e');
+    } finally {
+      _stopElapsedTimer();
     }
+  }
+
+  static Future<void> _safeDeleteFile(String path) async {
+    try {
+      final f = File(path);
+      if (await f.exists()) {
+        await f.delete();
+      }
+    } catch (_) {}
+  }
+
+  static String _fmtSec(double seconds) {
+    final safe = seconds < 0 ? 0.0 : seconds;
+    final mins = safe ~/ 60;
+    final rem = (safe % 60).floor();
+    return '${mins.toString().padLeft(2, '0')}:${rem.toString().padLeft(2, '0')}';
   }
 
   void loadDemoSubtitles() {

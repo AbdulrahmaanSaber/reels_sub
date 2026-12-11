@@ -131,9 +131,13 @@ class FFmpegService {
   }
 
   /// Extracts 16 kHz mono 16-bit PCM WAV from [videoPath] for offline Whisper.
+  /// Optionally slices `[startSeconds, startSeconds + durationSeconds]` for
+  /// fast 5-second previews or chunked long-video processing.
   Future<String> extractAudioToWav({
     required String videoPath,
     required String outputWavPath,
+    double? startSeconds,
+    double? durationSeconds,
   }) async {
     final outFile = File(outputWavPath);
     if (await outFile.exists()) {
@@ -142,8 +146,16 @@ class FFmpegService {
 
     final args = <String>[
       '-y',
+      if (startSeconds != null && startSeconds > 0) ...[
+        '-ss',
+        startSeconds.toStringAsFixed(3),
+      ],
       '-i',
       videoPath,
+      if (durationSeconds != null && durationSeconds > 0) ...[
+        '-t',
+        durationSeconds.toStringAsFixed(3),
+      ],
       '-vn',
       '-ac',
       '1',

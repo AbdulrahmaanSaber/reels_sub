@@ -4,10 +4,13 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:reels_sub/models/offline_whisper_model.dart';
+import 'package:reels_sub/models/transcription_report.dart';
 import 'package:reels_sub/providers/editor_provider.dart';
 import 'package:reels_sub/providers/settings_provider.dart';
 import 'package:reels_sub/widgets/export_dialog.dart';
 import 'package:reels_sub/widgets/live_caption_overlay.dart';
+import 'package:reels_sub/widgets/pipeline_inspector_sheet.dart';
 import 'package:reels_sub/widgets/settings_dialog.dart';
 import 'package:reels_sub/widgets/style_tab.dart';
 import 'package:reels_sub/widgets/templates_tab.dart';
@@ -250,6 +253,9 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
               constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
               onSelected: (value) {
                 switch (value) {
+                  case 'logs':
+                    showPipelineInspectorSheet(context);
+                    break;
                   case 'demo':
                     notifier.loadDemoSubtitles();
                     break;
@@ -265,6 +271,14 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                 }
               },
               itemBuilder: (_) => const [
+                PopupMenuItem(
+                  value: 'logs',
+                  child: ListTile(
+                    dense: true,
+                    leading: Icon(Icons.receipt_long),
+                    title: Text('Pipeline Logs & Diff'),
+                  ),
+                ),
                 PopupMenuItem(
                   value: 'demo',
                   child: ListTile(
@@ -303,30 +317,217 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                 child: Column(
                   children: [
                     if (state.isTranscribing)
+                      InkWell(
+                        onTap: () => showPipelineInspectorSheet(context),
+                        child: Container(
+                          width: double.infinity,
+                          color: const Color(0xFF28204A),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 5,
+                                ),
+                                child: Row(
+                                  children: [
+                                    const SizedBox(
+                                      width: 13,
+                                      height: 13,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        '${state.transcriptionStage.label}'
+                                        '${state.transcriptionProgress != null ? ' ${(state.transcriptionProgress! * 100).round()}%' : ''}'
+                                        ' • ${_fmtElapsedSec(state.transcriptionElapsedSec)}',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                    TextButton(
+                                      style: TextButton.styleFrom(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 6,
+                                        ),
+                                        minimumSize: const Size(0, 26),
+                                        tapTargetSize:
+                                            MaterialTapTargetSize.shrinkWrap,
+                                      ),
+                                      onPressed: () =>
+                                          showPipelineInspectorSheet(context),
+                                      child: const Text(
+                                        'Logs',
+                                        style: TextStyle(fontSize: 11.5),
+                                      ),
+                                    ),
+                                    if (settings.isOffline)
+                                      TextButton(
+                                        style: TextButton.styleFrom(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 6,
+                                          ),
+                                          minimumSize: const Size(0, 26),
+                                          tapTargetSize:
+                                              MaterialTapTargetSize.shrinkWrap,
+                                        ),
+                                        onPressed:
+                                            notifier.cancelOfflineTranscription,
+                                        child: const Text(
+                                          'Stop',
+                                          style: TextStyle(
+                                            fontSize: 11.5,
+                                            color: Colors.redAccent,
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                              LinearProgressIndicator(
+                                value: state.transcriptionProgress,
+                                minHeight: 2.5,
+                                backgroundColor: Colors.white12,
+                              ),
+                            ],
+                          ),
+                        ),
+                      )
+                    else if (settings.isOffline)
                       Container(
                         width: double.infinity,
-                        color: const Color(0xFF28204A),
+                        color: const Color(0xFF161622),
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 6,
+                          horizontal: 10,
+                          vertical: 4,
                         ),
                         child: Row(
                           children: [
-                            const SizedBox(
-                              width: 14,
-                              height: 14,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Text(
-                                state.transcriptionStage.label,
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
+                            PopupMenuButton<OfflineWhisperModel>(
+                              onSelected: (selected) {
+                                ref
+                                    .read(settingsProvider.notifier)
+                                    .updateOfflineModel(selected);
+                              },
+                              itemBuilder: (_) => OfflineWhisperModel.values
+                                  .map(
+                                    (m) => PopupMenuItem(
+                                      value: m,
+                                      child: Row(
+                                        children: [
+                                          Icon(
+                                            state.downloadedModels.contains(m)
+                                                ? Icons.check_circle
+                                                : Icons.cloud_download_outlined,
+                                            size: 16,
+                                            color: state.downloadedModels
+                                                    .contains(m)
+                                                ? const Color(0xFF00E676)
+                                                : Colors.white54,
+                                          ),
+                                          const SizedBox(width: 8),
+                                          Expanded(child: Text(m.displayName)),
+                                        ],
+                                      ),
+                                    ),
+                                  )
+                                  .toList(),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 4,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF232334),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(color: Colors.white12),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(
+                                      Icons.memory,
+                                      size: 13,
+                                      color: Color(0xFF00E676),
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      settings.offlineModel.displayName,
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    const Icon(Icons.arrow_drop_down, size: 15),
+                                  ],
                                 ),
                               ),
                             ),
+                            const SizedBox(width: 6),
+                            if (state.isPreview5sResult)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: Colors.amberAccent.withValues(alpha: 0.16),
+                                  borderRadius: BorderRadius.circular(6),
+                                  border: Border.all(color: Colors.amberAccent),
+                                ),
+                                child: const Text(
+                                  '5s Demo',
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    color: Colors.amberAccent,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ),
+                            const Spacer(),
+                            FilledButton.tonalIcon(
+                              style: FilledButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                ),
+                                minimumSize: const Size(0, 28),
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                textStyle: const TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              onPressed: notifier.runOfflineQuickPreview5s,
+                              icon: const Icon(Icons.speed, size: 14),
+                              label: const Text('Test 5s'),
+                            ),
+                            if (state.isPreview5sResult) ...[
+                              const SizedBox(width: 6),
+                              FilledButton(
+                                style: FilledButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                  ),
+                                  minimumSize: const Size(0, 28),
+                                  tapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                  textStyle: const TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                onPressed: notifier.runTranscriptionPipeline,
+                                child: const Text('Full Video'),
+                              ),
+                            ],
                           ],
                         ),
                       ),
@@ -430,6 +631,24 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                               fontFeatures: [FontFeature.tabularFigures()],
                             ),
                           ),
+                          if (state.transcriptionReport != null)
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              tooltip: 'Pipeline Logs & Diff',
+                              onPressed: () =>
+                                  showPipelineInspectorSheet(context),
+                              icon: Icon(
+                                Icons.receipt_long,
+                                size: 18,
+                                color: state.transcriptionReport?.stage2Outcome ==
+                                        StageOutcome.fallback
+                                    ? Colors.amberAccent
+                                    : (state.transcriptionReport?.stage1Outcome ==
+                                            StageOutcome.failed
+                                        ? Colors.redAccent
+                                        : const Color(0xFFA78BFA)),
+                              ),
+                            ),
                         ],
                       ),
                     ),
@@ -488,6 +707,12 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
     final safe = sec < 0 ? 0.0 : sec;
     final mins = safe ~/ 60;
     final rem = (safe % 60).floor();
+    return '${mins.toString().padLeft(2, '0')}:${rem.toString().padLeft(2, '0')}';
+  }
+
+  String _fmtElapsedSec(int sec) {
+    final mins = sec ~/ 60;
+    final rem = sec % 60;
     return '${mins.toString().padLeft(2, '0')}:${rem.toString().padLeft(2, '0')}';
   }
 }

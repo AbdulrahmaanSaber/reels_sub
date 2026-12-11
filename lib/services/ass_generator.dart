@@ -3,9 +3,8 @@ import 'package:reels_sub/models/subtitle_style_config.dart';
 import 'package:reels_sub/models/word_token.dart';
 
 /// Pure Dart engine that generates UTF-8 Advanced SubStation Alpha (`.ass`)
-/// files with RTL shaping hints, custom `\N` line breaks, pop-in scale
-/// animations, 3 template modes, and Egyptian Arabic promotional keyword
-/// auto-highlighting.
+/// files with RTL shaping hints, custom `\N` line breaks, 6 viral templates,
+/// 6 smooth entrance animations, and Egyptian Arabic keyword auto-highlighting.
 class AssGenerator {
   const AssGenerator._();
 
@@ -19,6 +18,11 @@ class AssGenerator {
       r'{\fscx95\fscy95\t(0,60,\fscx100\fscy100)}';
   static const String _highlightPopAnimTag =
       r'{\fscx90\fscy90\t(0,70,\fscx104\fscy104)\t(70,130,\fscx100\fscy100)}';
+  static const String _bounceAnimTag =
+      r'{\fscx75\fscy75\t(0,80,\fscx112\fscy112)\t(80,140,\fscx96\fscy96)\t(140,190,\fscx100\fscy100)}';
+  static const String _fadeAnimTag = r'{\fad(120,80)}';
+  static const String _zoomInAnimTag =
+      r'{\fscx122\fscy122\blur3\t(0,110,\fscx100\fscy100\blur0)}';
 
   static bool isWordAutoHighlighted(String word) =>
       highlightRegex.hasMatch(word);
@@ -59,6 +63,33 @@ class AssGenerator {
         .replaceAll('}', r'\}');
   }
 
+  /// Returns the ASS override tag string for [animation].
+  static String animationTag(
+    CaptionAnimation animation, {
+    bool highlighted = false,
+    int playResX = 1080,
+    int playResY = 1920,
+    int marginV = 380,
+  }) {
+    switch (animation) {
+      case CaptionAnimation.pop:
+        return highlighted ? _highlightPopAnimTag : _defaultPopAnimTag;
+      case CaptionAnimation.bounce:
+        return _bounceAnimTag;
+      case CaptionAnimation.fade:
+        return _fadeAnimTag;
+      case CaptionAnimation.slideUp:
+        final cx = playResX ~/ 2;
+        final targetY = playResY - marginV;
+        final startY = targetY + 38;
+        return '{\\move($cx,$startY,$cx,$targetY,0,140)\\fad(100,0)}';
+      case CaptionAnimation.zoomIn:
+        return _zoomInAnimTag;
+      case CaptionAnimation.none:
+        return '';
+    }
+  }
+
   /// Generates a complete `.ass` document adapting `PlayResX`/`PlayResY` to
   /// vertical (`1080x1920`) or horizontal (`1920x1080`) video orientation.
   static String generateAss({
@@ -74,9 +105,11 @@ class AssGenerator {
     final primaryAss = argbToAssColor(style.textColorArgb);
     final outlineAss = argbToAssColor(style.outlineColorArgb);
     final highlightAss = argbToAssColor(style.highlightColorArgb);
+    final boxAss = argbToAssColor(style.boxColorArgb);
 
     final baseFontSize = style.fontSize.round();
     final highlightFontSize = (style.fontSize * 1.24).round();
+    final activeKaraokeFontSize = (style.fontSize * 1.16).round();
     final baseOutline = style.outlineThickness.toStringAsFixed(1);
     final highlightOutline = (style.outlineThickness + 2.0).toStringAsFixed(1);
     final marginV = style.marginV.clamp(20, playResY - 60);
@@ -99,16 +132,34 @@ class AssGenerator {
       'ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, '
       'MarginL, MarginR, MarginV, Encoding',
     );
-    buf.writeln(
-      'Style: Default,${style.font.fontFamily},$baseFontSize,$primaryAss,'
-      '$primaryAss,$outlineAss,&H90000000,-1,0,0,0,100,100,0,0,1,'
-      '$baseOutline,4.0,2,45,45,$marginV,1',
-    );
-    buf.writeln(
-      'Style: Highlight,${style.font.fontFamily},$highlightFontSize,'
-      '$highlightAss,$highlightAss,$outlineAss,&HA0000000,-1,0,0,0,100,100,0,'
-      '0,1,$highlightOutline,5.0,2,45,45,$marginV,1',
-    );
+
+    if (style.templateType == TemplateType.boxHighlight) {
+      final boxPad = (style.outlineThickness < 10.0
+              ? 10.0
+              : style.outlineThickness)
+          .toStringAsFixed(1);
+      buf.writeln(
+        'Style: Default,${style.font.fontFamily},$baseFontSize,$primaryAss,'
+        '$primaryAss,$boxAss,$boxAss,-1,0,0,0,100,100,0,0,3,'
+        '$boxPad,0.0,2,45,45,$marginV,1',
+      );
+      buf.writeln(
+        'Style: Highlight,${style.font.fontFamily},$highlightFontSize,'
+        '$highlightAss,$highlightAss,$boxAss,$boxAss,-1,0,0,0,100,100,0,'
+        '0,3,$boxPad,0.0,2,45,45,$marginV,1',
+      );
+    } else {
+      buf.writeln(
+        'Style: Default,${style.font.fontFamily},$baseFontSize,$primaryAss,'
+        '$primaryAss,$outlineAss,&H90000000,-1,0,0,0,100,100,0,0,1,'
+        '$baseOutline,4.0,2,45,45,$marginV,1',
+      );
+      buf.writeln(
+        'Style: Highlight,${style.font.fontFamily},$highlightFontSize,'
+        '$highlightAss,$highlightAss,$outlineAss,&HA0000000,-1,0,0,0,100,100,0,'
+        '0,1,$highlightOutline,5.0,2,45,45,$marginV,1',
+      );
+    }
     buf.writeln('');
 
     buf.writeln('[Events]');
@@ -124,19 +175,65 @@ class AssGenerator {
           _emitCumulativeBlock(
             buf: buf,
             block: block,
+            style: style,
+            playResX: playResX,
+            playResY: playResY,
+            marginV: marginV,
             primaryAss: primaryAss,
             highlightAss: highlightAss,
             baseFontSize: baseFontSize,
             highlightFontSize: highlightFontSize,
           );
           break;
+        case TemplateType.karaokeHighlight:
+        case TemplateType.boxHighlight:
+          _emitActiveWordInBlock(
+            buf: buf,
+            block: block,
+            style: style,
+            playResX: playResX,
+            playResY: playResY,
+            marginV: marginV,
+            primaryAss: primaryAss,
+            highlightAss: highlightAss,
+            baseFontSize: baseFontSize,
+            activeFontSize: activeKaraokeFontSize,
+            dimInactive: false,
+          );
+          break;
+        case TemplateType.focusFade:
+          _emitActiveWordInBlock(
+            buf: buf,
+            block: block,
+            style: style,
+            playResX: playResX,
+            playResY: playResY,
+            marginV: marginV,
+            primaryAss: primaryAss,
+            highlightAss: highlightAss,
+            baseFontSize: baseFontSize,
+            activeFontSize: activeKaraokeFontSize,
+            dimInactive: true,
+          );
+          break;
         case TemplateType.wordByWord:
-          _emitWordByWordBlock(buf: buf, block: block);
+          _emitWordByWordBlock(
+            buf: buf,
+            block: block,
+            style: style,
+            playResX: playResX,
+            playResY: playResY,
+            marginV: marginV,
+          );
           break;
         case TemplateType.fullBlock:
           _emitFullBlock(
             buf: buf,
             block: block,
+            style: style,
+            playResX: playResX,
+            playResY: playResY,
+            marginV: marginV,
             primaryAss: primaryAss,
             highlightAss: highlightAss,
             baseFontSize: baseFontSize,
@@ -152,6 +249,10 @@ class AssGenerator {
   static void _emitCumulativeBlock({
     required StringBuffer buf,
     required CaptionBlock block,
+    required SubtitleStyleConfig style,
+    required int playResX,
+    required int playResY,
+    required int marginV,
     required String primaryAss,
     required String highlightAss,
     required int baseFontSize,
@@ -177,7 +278,66 @@ class AssGenerator {
       );
 
       final animPrefix = i == 0
-          ? (block.isHighlighted ? _highlightPopAnimTag : _defaultPopAnimTag)
+          ? animationTag(
+              style.animation,
+              highlighted: block.isHighlighted,
+              playResX: playResX,
+              playResY: playResY,
+              marginV: marginV,
+            )
+          : '';
+
+      buf.writeln(
+        'Dialogue: 0,${formatAssTimestamp(start)},${formatAssTimestamp(end)},'
+        '$styleName,,0,0,0,,$animPrefix$formattedText',
+      );
+    }
+  }
+
+  static void _emitActiveWordInBlock({
+    required StringBuffer buf,
+    required CaptionBlock block,
+    required SubtitleStyleConfig style,
+    required int playResX,
+    required int playResY,
+    required int marginV,
+    required String primaryAss,
+    required String highlightAss,
+    required int baseFontSize,
+    required int activeFontSize,
+    required bool dimInactive,
+  }) {
+    final words = block.words;
+    const styleName = 'Default';
+
+    for (var activeIdx = 0; activeIdx < words.length; activeIdx++) {
+      final start = words[activeIdx].start;
+      final end = (activeIdx + 1 < words.length)
+          ? (words[activeIdx + 1].start > start
+              ? words[activeIdx + 1].start
+              : words[activeIdx].end)
+          : (words[activeIdx].end > start
+              ? words[activeIdx].end
+              : start + 0.15);
+
+      final formattedText = _formatActiveWordLines(
+        words,
+        activeIndex: activeIdx,
+        primaryAss: primaryAss,
+        highlightAss: highlightAss,
+        baseFontSize: baseFontSize,
+        activeFontSize: activeFontSize,
+        dimInactive: dimInactive,
+      );
+
+      final animPrefix = activeIdx == 0
+          ? animationTag(
+              style.animation,
+              highlighted: block.isHighlighted,
+              playResX: playResX,
+              playResY: playResY,
+              marginV: marginV,
+            )
           : '';
 
       buf.writeln(
@@ -190,6 +350,10 @@ class AssGenerator {
   static void _emitWordByWordBlock({
     required StringBuffer buf,
     required CaptionBlock block,
+    required SubtitleStyleConfig style,
+    required int playResX,
+    required int playResY,
+    required int marginV,
   }) {
     for (final word in block.words) {
       final start = word.start;
@@ -197,7 +361,13 @@ class AssGenerator {
       final highlighted =
           block.isHighlighted || isWordAutoHighlighted(word.text);
       final styleName = highlighted ? 'Highlight' : 'Default';
-      final animPrefix = highlighted ? _highlightPopAnimTag : _defaultPopAnimTag;
+      final animPrefix = animationTag(
+        style.animation,
+        highlighted: highlighted,
+        playResX: playResX,
+        playResY: playResY,
+        marginV: marginV,
+      );
       final escaped = _applyRtlHintIfArabic(escapeAssText(word.text));
       buf.writeln(
         'Dialogue: 0,${formatAssTimestamp(start)},${formatAssTimestamp(end)},'
@@ -209,6 +379,10 @@ class AssGenerator {
   static void _emitFullBlock({
     required StringBuffer buf,
     required CaptionBlock block,
+    required SubtitleStyleConfig style,
+    required int playResX,
+    required int playResY,
+    required int marginV,
     required String primaryAss,
     required String highlightAss,
     required int baseFontSize,
@@ -217,8 +391,13 @@ class AssGenerator {
     final start = block.start;
     final end = block.end > start ? block.end : start + 0.25;
     final styleName = block.isHighlighted ? 'Highlight' : 'Default';
-    final animPrefix =
-        block.isHighlighted ? _highlightPopAnimTag : _defaultPopAnimTag;
+    final animPrefix = animationTag(
+      style.animation,
+      highlighted: block.isHighlighted,
+      playResX: playResX,
+      playResY: playResY,
+      marginV: marginV,
+    );
     final formattedText = _formatWordsWithLines(
       block.words,
       blockHighlighted: block.isHighlighted,
@@ -234,6 +413,25 @@ class AssGenerator {
     );
   }
 
+  static List<List<({int globalIndex, WordToken token})>> _groupIntoLines(
+    List<WordToken> words,
+  ) {
+    final lines = <List<({int globalIndex, WordToken token})>>[];
+    var currentLine = <({int globalIndex, WordToken token})>[];
+    for (var i = 0; i < words.length; i++) {
+      final word = words[i];
+      if (i > 0 && word.startsNewLine && currentLine.isNotEmpty) {
+        lines.add(currentLine);
+        currentLine = <({int globalIndex, WordToken token})>[];
+      }
+      currentLine.add((globalIndex: i, token: word));
+    }
+    if (currentLine.isNotEmpty) {
+      lines.add(currentLine);
+    }
+    return lines;
+  }
+
   static String _formatWordsWithLines(
     List<WordToken> words, {
     required bool blockHighlighted,
@@ -242,29 +440,17 @@ class AssGenerator {
     required int baseFontSize,
     required int highlightFontSize,
   }) {
-    final lines = <List<WordToken>>[];
-    var currentLine = <WordToken>[];
-    for (var i = 0; i < words.length; i++) {
-      final word = words[i];
-      if (i > 0 && word.startsNewLine && currentLine.isNotEmpty) {
-        lines.add(currentLine);
-        currentLine = <WordToken>[];
-      }
-      currentLine.add(word);
-    }
-    if (currentLine.isNotEmpty) {
-      lines.add(currentLine);
-    }
-
+    final lines = _groupIntoLines(words);
     final sameColor = primaryAss == highlightAss;
 
-    final formattedLines = lines.map((lineWords) {
+    final formattedLines = lines.map((lineEntries) {
       final hasArabic =
-          lineWords.any((w) => _arabicCharRegex.hasMatch(w.text));
-      final startsWithDigit = lineWords.isNotEmpty &&
-          lineWords.first.text.isNotEmpty &&
-          RegExp(r'^\d').hasMatch(lineWords.first.text);
-      final renderedWords = lineWords.map((w) {
+          lineEntries.any((e) => _arabicCharRegex.hasMatch(e.token.text));
+      final startsWithDigit = lineEntries.isNotEmpty &&
+          lineEntries.first.token.text.isNotEmpty &&
+          RegExp(r'^\d').hasMatch(lineEntries.first.token.text);
+      final renderedWords = lineEntries.map((entry) {
+        final w = entry.token;
         final escaped = escapeAssText(w.text);
         if (!blockHighlighted && isWordAutoHighlighted(w.text)) {
           if (sameColor) {
@@ -279,6 +465,43 @@ class AssGenerator {
       return (hasArabic || startsWithDigit)
           ? '\u200F$renderedWords'
           : renderedWords;
+    }).toList();
+
+    return formattedLines.join(r'\N');
+  }
+
+  static String _formatActiveWordLines(
+    List<WordToken> words, {
+    required int activeIndex,
+    required String primaryAss,
+    required String highlightAss,
+    required int baseFontSize,
+    required int activeFontSize,
+    required bool dimInactive,
+  }) {
+    final lines = _groupIntoLines(words);
+    final formattedLines = lines.map((lineEntries) {
+      final hasArabic =
+          lineEntries.any((e) => _arabicCharRegex.hasMatch(e.token.text));
+      final startsWithDigit = lineEntries.isNotEmpty &&
+          lineEntries.first.token.text.isNotEmpty &&
+          RegExp(r'^\d').hasMatch(lineEntries.first.token.text);
+
+      final renderedWords = lineEntries.map((entry) {
+        final escaped = escapeAssText(entry.token.text);
+        if (entry.globalIndex == activeIndex) {
+          if (dimInactive) {
+            return '{\\alpha&H00&\\c$highlightAss\\fs$activeFontSize}$escaped'
+                '{\\alpha&H75&\\c$primaryAss\\fs$baseFontSize}';
+          }
+          return '{\\c$highlightAss\\fs$activeFontSize}$escaped'
+              '{\\c$primaryAss\\fs$baseFontSize}';
+        }
+        return escaped;
+      }).join(' ');
+
+      final lineBody = dimInactive ? '{\\alpha&H75&}$renderedWords' : renderedWords;
+      return (hasArabic || startsWithDigit) ? '\u200F$lineBody' : lineBody;
     }).toList();
 
     return formattedLines.join(r'\N');

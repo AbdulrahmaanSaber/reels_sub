@@ -14,12 +14,20 @@ class GeminiProofreadResult {
     required this.applied,
     this.fallbackReason,
     this.resolvedModelId,
+    this.httpStatusCode,
+    this.errorDetail,
+    this.retriedTextOnly = false,
+    this.durationSeconds,
   });
 
   final List<WordToken> tokens;
   final bool applied;
   final String? fallbackReason;
   final String? resolvedModelId;
+  final int? httpStatusCode;
+  final String? errorDetail;
+  final bool retriedTextOnly;
+  final double? durationSeconds;
 }
 
 /// Stage 2 proofreading service using Gemini JSON mode to fix Egyptian Arabic
@@ -154,13 +162,16 @@ Rules:
 
     final ownsClient = client == null;
     final httpClient = client ?? http.Client();
+    final stopwatch = Stopwatch()..start();
 
     try {
-      final activeModel = _sanitizeModelId(modelId);
+      var activeModel = _sanitizeModelId(modelId);
       final userParts = await _buildUserParts(
         tokens: tokens,
         audioMp3Path: audioMp3Path,
       );
+      final hadInlineAudio = userParts.length > 1;
+      var retriedTextOnly = false;
 
       var response = await _postGenerateContent(
         httpClient: httpClient,
@@ -197,6 +208,7 @@ Rules:
           );
           if (replacement.isNotEmpty) {
             resolvedModel = replacement;
+            activeModel = replacement;
             response = await _postGenerateContent(
               httpClient: httpClient,
               apiKey: trimmedKey,
@@ -220,12 +232,39 @@ Rules:
         }
       }
 
+      // Smart 429 fallback: inline MP3 consumes large audio token quotas; retry
+      // once with lightweight text-only tokens when 429 hits with audio attached.
+      if (response.statusCode == 429 && hadInlineAudio) {
+        retriedTextOnly = true;
+        final textOnlyParts = await _buildUserParts(
+          tokens: tokens,
+          audioMp3Path: null,
+        );
+        response = await _postGenerateContent(
+          httpClient: httpClient,
+          apiKey: trimmedKey,
+          modelId: activeModel,
+          userParts: textOnlyParts,
+          timeout: timeout,
+        );
+      }
+
+      stopwatch.stop();
+      final elapsedSec = stopwatch.elapsedMilliseconds / 1000.0;
+
       if (response.statusCode < 200 || response.statusCode >= 300) {
+        final detail = _extractApiErrorMessage(response.bodyBytes);
+        final reason = response.statusCode == 429
+            ? 'Gemini quota/rate limit (429); kept Groq + local polish. Tap Logs for details.'
+            : 'Gemini unavailable (${response.statusCode}); using raw Groq + local polish.';
         return GeminiProofreadResult(
           tokens: EgyptianDialectNormalizer.normalizeTokens(tokens),
           applied: false,
-          fallbackReason:
-              'Gemini unavailable (${response.statusCode}); using raw Groq + local polish.',
+          fallbackReason: reason,
+          httpStatusCode: response.statusCode,
+          errorDetail: detail,
+          retriedTextOnly: retriedTextOnly,
+          durationSeconds: elapsedSec,
         );
       }
 
@@ -237,6 +276,9 @@ Rules:
           applied: false,
           fallbackReason:
               'Gemini returned empty content; using raw Groq + local polish.',
+          httpStatusCode: response.statusCode,
+          retriedTextOnly: retriedTextOnly,
+          durationSeconds: elapsedSec,
         );
       }
 
@@ -247,6 +289,9 @@ Rules:
           applied: false,
           fallbackReason:
               'Gemini output count mismatch; safely kept original timestamps.',
+          httpStatusCode: response.statusCode,
+          retriedTextOnly: retriedTextOnly,
+          durationSeconds: elapsedSec,
         );
       }
 
@@ -254,18 +299,26 @@ Rules:
         tokens: updated,
         applied: true,
         resolvedModelId: resolvedModel,
+        httpStatusCode: response.statusCode,
+        retriedTextOnly: retriedTextOnly,
+        durationSeconds: elapsedSec,
       );
     } on TimeoutException {
+      stopwatch.stop();
       return GeminiProofreadResult(
         tokens: EgyptianDialectNormalizer.normalizeTokens(tokens),
         applied: false,
         fallbackReason: 'Gemini timed out; using raw Groq + local polish.',
+        durationSeconds: stopwatch.elapsedMilliseconds / 1000.0,
       );
-    } catch (_) {
+    } catch (e) {
+      stopwatch.stop();
       return GeminiProofreadResult(
         tokens: EgyptianDialectNormalizer.normalizeTokens(tokens),
         applied: false,
         fallbackReason: 'Gemini proofreading skipped; using raw Groq + local polish.',
+        errorDetail: e.toString(),
+        durationSeconds: stopwatch.elapsedMilliseconds / 1000.0,
       );
     } finally {
       if (ownsClient) {
@@ -462,6 +515,28 @@ Rules:
     } catch (_) {
       return null;
     }
+  }
+
+  static String? _extractApiErrorMessage(List<int> bodyBytes) {
+    try {
+      final decoded = jsonDecode(utf8.decode(bodyBytes));
+      if (decoded is Map) {
+        final err = decoded['error'];
+        if (err is Map && err['message'] != null) {
+          final msg = err['message'].toString().trim();
+          return msg.length > 240 ? '${msg.substring(0, 240)}...' : msg;
+        }
+      }
+    } catch (_) {
+      // Ignore parse failures and fall back to raw body snippet below.
+    }
+    try {
+      final raw = utf8.decode(bodyBytes, allowMalformed: true).trim();
+      if (raw.isNotEmpty) {
+        return raw.length > 240 ? '${raw.substring(0, 240)}...' : raw;
+      }
+    } catch (_) {}
+    return null;
   }
 
   static String _stripMarkdownCodeFences(String text) {

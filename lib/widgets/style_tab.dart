@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:reels_sub/models/subtitle_style_config.dart';
 import 'package:reels_sub/providers/editor_provider.dart';
+import 'package:reels_sub/widgets/color_picker_dialog.dart';
 
 class StyleTab extends ConsumerWidget {
   const StyleTab({super.key});
@@ -25,7 +26,13 @@ class StyleTab extends ConsumerWidget {
     0xFFFFD600, // Gold Yellow
     0xFF00E5FF, // Cyan
     0xFF00E676, // Lime Green
-    0xFFFFFFFF, // White
+  ];
+
+  static const List<int> _boxSwatches = [
+    0xCC000000, // Classic Black 80%
+    0xE6141428, // Deep Navy 90%
+    0xCCB00020, // Bold Crimson 80%
+    0xCCFFFFFF, // Frosted White 80%
   ];
 
   @override
@@ -41,15 +48,21 @@ class StyleTab extends ConsumerWidget {
           style: TextStyle(fontSize: 13, color: Colors.white70),
         ),
         const SizedBox(height: 8),
-        Row(
-          children: SubtitleStylePreset.values.map((preset) {
-            final isActive = style.textColorArgb == preset.textColorArgb &&
-                style.outlineColorArgb == preset.outlineColorArgb &&
-                style.font == preset.font;
-            return Expanded(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: SubtitleStylePreset.values.map((preset) {
+              final isActive = style.textColorArgb == preset.textColorArgb &&
+                  style.outlineColorArgb == preset.outlineColorArgb &&
+                  style.font == preset.font &&
+                  style.templateType == preset.templateType;
+              return Padding(
+                padding: const EdgeInsets.only(right: 8),
                 child: ActionChip(
+                  avatar: CircleAvatar(
+                    backgroundColor: Color(preset.highlightColorArgb),
+                    radius: 7,
+                  ),
                   backgroundColor: isActive
                       ? const Color(0xFF2D254D)
                       : const Color(0xFF1A1A24),
@@ -57,21 +70,16 @@ class StyleTab extends ConsumerWidget {
                     color:
                         isActive ? const Color(0xFF7C5CFF) : Colors.white12,
                   ),
-                  label: SizedBox(
-                    width: double.infinity,
-                    child: Text(
-                      preset.label,
-                      textAlign: TextAlign.center,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 12),
-                    ),
+                  label: Text(
+                    preset.label,
+                    style: const TextStyle(fontSize: 12),
                   ),
                   onPressed: () =>
                       notifier.updateStyle(style.applyPreset(preset)),
                 ),
-              ),
-            );
-          }).toList(),
+              );
+            }).toList(),
+          ),
         ),
         const SizedBox(height: 14),
         const Text(
@@ -122,6 +130,16 @@ class StyleTab extends ConsumerWidget {
           selectedArgb: style.textColorArgb,
           onSelect: (argb) =>
               notifier.updateStyle(style.copyWith(textColorArgb: argb)),
+          onOpenPalette: () async {
+            final picked = await showColorPickerDialog(
+              context,
+              title: 'Pick Text Color',
+              initialArgb: style.textColorArgb,
+            );
+            if (picked != null) {
+              notifier.updateStyle(style.copyWith(textColorArgb: picked));
+            }
+          },
         ),
         const SizedBox(height: 12),
         _ColorSwatchRow(
@@ -130,10 +148,43 @@ class StyleTab extends ConsumerWidget {
           selectedArgb: style.outlineColorArgb,
           onSelect: (argb) =>
               notifier.updateStyle(style.copyWith(outlineColorArgb: argb)),
+          onOpenPalette: () async {
+            final picked = await showColorPickerDialog(
+              context,
+              title: 'Pick Outline Color',
+              initialArgb: style.outlineColorArgb,
+            );
+            if (picked != null) {
+              notifier.updateStyle(style.copyWith(outlineColorArgb: picked));
+            }
+          },
         ),
+        if (style.templateType == TemplateType.boxHighlight) ...[
+          const SizedBox(height: 12),
+          _ColorSwatchRow(
+            label: 'Box Background Color',
+            colors: _boxSwatches,
+            selectedArgb: style.boxColorArgb,
+            onSelect: (argb) =>
+                notifier.updateStyle(style.copyWith(boxColorArgb: argb)),
+            onOpenPalette: () async {
+              final picked = await showColorPickerDialog(
+                context,
+                title: 'Pick Box Background Color',
+                initialArgb: style.boxColorArgb,
+                showAlpha: true,
+              );
+              if (picked != null) {
+                notifier.updateStyle(style.copyWith(boxColorArgb: picked));
+              }
+            },
+          ),
+        ],
         const SizedBox(height: 8),
         _SliderRow(
-          label: 'Outline Thickness',
+          label: style.templateType == TemplateType.boxHighlight
+              ? 'Box Padding'
+              : 'Outline Thickness',
           valueLabel: style.outlineThickness.toStringAsFixed(1),
           min: 0,
           max: 12,
@@ -143,11 +194,21 @@ class StyleTab extends ConsumerWidget {
         ),
         const SizedBox(height: 8),
         _ColorSwatchRow(
-          label: 'Highlight Color (Offers & Numbers)',
+          label: 'Highlight Color (Offers & Active Word)',
           colors: _highlightSwatches,
           selectedArgb: style.highlightColorArgb,
           onSelect: (argb) =>
               notifier.updateStyle(style.copyWith(highlightColorArgb: argb)),
+          onOpenPalette: () async {
+            final picked = await showColorPickerDialog(
+              context,
+              title: 'Pick Highlight Color',
+              initialArgb: style.highlightColorArgb,
+            );
+            if (picked != null) {
+              notifier.updateStyle(style.copyWith(highlightColorArgb: picked));
+            }
+          },
         ),
       ],
     );
@@ -203,15 +264,19 @@ class _ColorSwatchRow extends StatelessWidget {
     required this.colors,
     required this.selectedArgb,
     required this.onSelect,
+    required this.onOpenPalette,
   });
 
   final String label;
   final List<int> colors;
   final int selectedArgb;
   final ValueChanged<int> onSelect;
+  final VoidCallback onOpenPalette;
 
   @override
   Widget build(BuildContext context) {
+    final isCustomColor = !colors.contains(selectedArgb);
+
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
@@ -223,27 +288,70 @@ class _ColorSwatchRow extends StatelessWidget {
         ),
         Row(
           mainAxisSize: MainAxisSize.min,
-          children: colors.map((argb) {
-            final isSelected = argb == selectedArgb;
-            return GestureDetector(
-              onTap: () => onSelect(argb),
+          children: [
+            ...colors.map((argb) {
+              final isSelected = argb == selectedArgb;
+              return GestureDetector(
+                onTap: () => onSelect(argb),
+                child: Container(
+                  margin: const EdgeInsets.only(left: 7),
+                  width: 26,
+                  height: 26,
+                  decoration: BoxDecoration(
+                    color: Color(argb),
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: isSelected
+                          ? const Color(0xFF7C5CFF)
+                          : Colors.white38,
+                      width: isSelected ? 3.0 : 1.2,
+                    ),
+                  ),
+                ),
+              );
+            }),
+            GestureDetector(
+              onTap: onOpenPalette,
               child: Container(
-                margin: const EdgeInsets.only(left: 8),
+                margin: const EdgeInsets.only(left: 7),
                 width: 28,
                 height: 28,
                 decoration: BoxDecoration(
-                  color: Color(argb),
                   shape: BoxShape.circle,
+                  gradient: isCustomColor
+                      ? null
+                      : const SweepGradient(
+                          colors: [
+                            Color(0xFFFF1744),
+                            Color(0xFFFFEA00),
+                            Color(0xFF00E676),
+                            Color(0xFF00E5FF),
+                            Color(0xFF7C5CFF),
+                            Color(0xFFFF1744),
+                          ],
+                        ),
+                  color: isCustomColor ? Color(selectedArgb) : null,
                   border: Border.all(
-                    color: isSelected
+                    color: isCustomColor
                         ? const Color(0xFF7C5CFF)
-                        : Colors.white38,
-                    width: isSelected ? 3.0 : 1.2,
+                        : Colors.white54,
+                    width: isCustomColor ? 3.0 : 1.2,
                   ),
                 ),
+                child: Icon(
+                  Icons.palette,
+                  size: 14,
+                  color: isCustomColor &&
+                          ThemeData.estimateBrightnessForColor(
+                                Color(selectedArgb),
+                              ) ==
+                              Brightness.light
+                      ? Colors.black87
+                      : Colors.white,
+                ),
               ),
-            );
-          }).toList(),
+            ),
+          ],
         ),
       ],
     );

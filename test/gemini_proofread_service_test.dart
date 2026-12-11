@@ -1,8 +1,10 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:reels_sub/models/transcription_report.dart';
 import 'package:reels_sub/models/word_token.dart';
 import 'package:reels_sub/services/gemini_proofread_service.dart';
 
@@ -292,5 +294,89 @@ void main() {
     expect(result.tokens[1].text, 'و800');
     expect(result.tokens[2].text, '1200');
     expect(result.tokens[3].text, 'جنيه');
+  });
+
+  test('proofread retries text-only on HTTP 429 when inline audio was attached and exposes errorDetail', () async {
+    final tempDir = await Directory.systemTemp.createTemp('gemini_429_test_');
+    final fakeMp3 = File('${tempDir.path}/sample.mp3');
+    await fakeMp3.writeAsBytes(List<int>.filled(64, 1));
+
+    var attempt = 0;
+    final mockClient = MockClient((request) async {
+      attempt++;
+      final body = jsonDecode(request.body) as Map<String, dynamic>;
+      final parts = ((body['contents'] as List).first as Map)['parts'] as List;
+      if (attempt == 1) {
+        expect(parts.length, 2); // inline audio included
+        return http.Response.bytes(
+          utf8.encode(
+            jsonEncode({
+              'error': {
+                'code': 429,
+                'message': 'You exceeded your current quota for input audio tokens.',
+              },
+            }),
+          ),
+          429,
+        );
+      }
+      expect(parts.length, 1); // retried text-only!
+      final payload = {
+        'candidates': [
+          {
+            'content': {
+              'parts': [
+                {
+                  'text': jsonEncode([
+                    {'i': 0, 'w': 'كيلو'},
+                    {'i': 1, 'w': 'و800'},
+                    {'i': 2, 'w': '1200'},
+                    {'i': 3, 'w': 'جنيه'},
+                  ]),
+                },
+              ],
+            },
+          },
+        ],
+      };
+      return http.Response.bytes(
+        utf8.encode(jsonEncode(payload)),
+        200,
+        headers: const {'content-type': 'application/json; charset=utf-8'},
+      );
+    });
+
+    try {
+      final service = GeminiProofreadService();
+      final result = await service.proofread(
+        tokens: rawTokens,
+        apiKey: 'test-gemini-key',
+        audioMp3Path: fakeMp3.path,
+        client: mockClient,
+      );
+
+      expect(attempt, 2);
+      expect(result.retriedTextOnly, isTrue);
+      expect(result.applied, isTrue);
+      expect(result.httpStatusCode, 200);
+    } finally {
+      await tempDir.delete(recursive: true);
+    }
+  });
+
+  test('TranscriptionReport.computeDiffs captures exact before -> after changes', () {
+    const afterTokens = [
+      WordToken(index: 0, text: 'كيلو', start: 0.1, end: 0.5),
+      WordToken(index: 1, text: 'و', start: 0.5, end: 0.7),
+      WordToken(index: 2, text: '1200', start: 0.7, end: 1.2),
+      WordToken(index: 3, text: 'جنيه', start: 1.2, end: 1.6),
+    ];
+
+    final diffs = TranscriptionReport.computeDiffs(rawTokens, afterTokens);
+    expect(diffs.length, 2);
+    expect(diffs[0].before, 'كيلوا');
+    expect(diffs[0].after, 'كيلو');
+    expect(diffs[1].before, '١٢٠٠');
+    expect(diffs[1].after, '1200');
   });
 }

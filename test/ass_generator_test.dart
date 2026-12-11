@@ -82,4 +82,74 @@ void main() {
     expect(fullBlockAss, contains('Dialogue: 0,0:00:00.20,0:00:01.50,Highlight,'));
     expect(fullBlockAss, contains(r'\N'));
   });
+
+  test('generateAss supports karaokeHighlight, boxHighlight BorderStyle=3, focusFade, and new animations', () {
+    const blocks = [
+      CaptionBlock(
+        id: 'b0',
+        words: [
+          WordToken(index: 0, text: 'عرض', start: 0.0, end: 0.4),
+          WordToken(
+            index: 1,
+            text: 'كيلو',
+            start: 0.4,
+            end: 0.9,
+            startsNewLine: true,
+          ),
+        ],
+      ),
+    ];
+
+    const base = SubtitleStyleConfig();
+
+    final karaokeAss = AssGenerator.generateAss(
+      blocks: blocks,
+      style: base.copyWith(
+        templateType: TemplateType.karaokeHighlight,
+        animation: CaptionAnimation.bounce,
+      ),
+      videoWidth: 1080,
+      videoHeight: 1920,
+    );
+    expect(karaokeAss, contains(r'\fscx75\fscy75\t(0,80,\fscx112\fscy112)'));
+    expect(karaokeAss, contains(r'\c&H000000FF&'));
+
+    final boxAss = AssGenerator.generateAss(
+      blocks: blocks,
+      style: base.copyWith(
+        templateType: TemplateType.boxHighlight,
+        animation: CaptionAnimation.fade,
+        boxColorArgb: 0xCC000000,
+      ),
+      videoWidth: 1080,
+      videoHeight: 1920,
+    );
+    // BorderStyle 3 = opaque box in ASS
+    expect(boxAss, contains(',3,10.0,0.0,2,'));
+    expect(boxAss, contains(r'{\fad(120,80)}'));
+
+    final focusAss = AssGenerator.generateAss(
+      blocks: blocks,
+      style: base.copyWith(
+        templateType: TemplateType.focusFade,
+        animation: CaptionAnimation.zoomIn,
+      ),
+      videoWidth: 1080,
+      videoHeight: 1920,
+    );
+    expect(focusAss, contains(r'{\alpha&H75&}'));
+    expect(focusAss, contains(r'\alpha&H00&'));
+    expect(focusAss, contains(r'\fscx122\fscy122\blur3'));
+
+    final slideAss = AssGenerator.generateAss(
+      blocks: blocks,
+      style: base.copyWith(
+        templateType: TemplateType.fullBlock,
+        animation: CaptionAnimation.slideUp,
+      ),
+      videoWidth: 1080,
+      videoHeight: 1920,
+    );
+    expect(slideAss, contains(r'\move(540,1578,540,1540,0,140)'));
+  });
 }
