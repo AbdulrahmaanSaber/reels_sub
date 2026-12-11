@@ -111,13 +111,22 @@ class TemplatesTab extends ConsumerWidget {
 
         // 2. Caption Presets (14 curated options + favorites + custom saved)
         Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text(
-              l10n.captionPresets,
-              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+            Expanded(
+              child: Text(
+                l10n.captionPresets,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+              ),
             ),
+            const SizedBox(width: 8),
             TextButton.icon(
+              style: TextButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              ),
               onPressed: () =>
                   _saveCustomDialog(context, tplNotifier, style, l10n),
               icon: const Icon(Icons.bookmark_add_outlined, size: 16),

@@ -3,6 +3,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reels_sub/l10n/app_localizations.dart';
+import 'package:reels_sub/main.dart';
 import 'package:reels_sub/models/caption_block.dart';
 import 'package:reels_sub/models/reel_project.dart';
 import 'package:reels_sub/models/subtitle_style_config.dart';
@@ -11,7 +12,6 @@ import 'package:reels_sub/models/word_token.dart';
 import 'package:reels_sub/providers/editor_provider.dart';
 import 'package:reels_sub/providers/projects_provider.dart';
 import 'package:reels_sub/screens/editor_screen.dart';
-import 'package:reels_sub/screens/home_screen.dart';
 import 'package:reels_sub/theme/app_theme.dart';
 import 'package:reels_sub/widgets/export_dialog.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -64,14 +64,19 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
-    await tester.pumpWidget(_buildTestApp(child: const HomeScreen()));
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [enableBackgroundInitProvider.overrideWithValue(false)],
+        child: const ReelsSubApp(),
+      ),
+    );
     await _pumpFrames(tester);
 
     expect(find.text('ReelsSub'), findsOneWidget);
     expect(find.text('فيديو جديد'), findsOneWidget);
     expect(find.text('EN'), findsOneWidget);
 
-    // Switch UI language to English via top action button
+    // Switch UI language to English via top action button (tests live SettingsNotifier -> ReelsSubApp)
     await tester.tap(find.text('EN'));
     await _pumpFrames(tester);
     expect(find.text('New Video'), findsOneWidget);
