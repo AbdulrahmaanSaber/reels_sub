@@ -8,11 +8,16 @@ class CaptionBlock {
     required this.id,
     required this.words,
     this.isHighlighted = false,
+    this.customRotationDeg,
   });
 
   final String id;
   final List<WordToken> words;
   final bool isHighlighted;
+
+  /// Optional explicit per-block tilt override in degrees. When null and
+  /// style rotation is enabled, rotation is derived deterministically from [id].
+  final double? customRotationDeg;
 
   double get start => words.isEmpty ? 0.0 : words.first.start;
 
@@ -40,11 +45,45 @@ class CaptionBlock {
     String? id,
     List<WordToken>? words,
     bool? isHighlighted,
+    double? customRotationDeg,
+    bool clearCustomRotation = false,
   }) {
     return CaptionBlock(
       id: id ?? this.id,
       words: words ?? this.words,
       isHighlighted: isHighlighted ?? this.isHighlighted,
+      customRotationDeg: clearCustomRotation
+          ? null
+          : (customRotationDeg ?? this.customRotationDeg),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'id': id,
+      'words': words.map((w) => w.toJson()).toList(growable: false),
+      'isHighlighted': isHighlighted,
+      if (customRotationDeg != null) 'customRotationDeg': customRotationDeg,
+    };
+  }
+
+  factory CaptionBlock.fromJson(Map<String, dynamic> json) {
+    final rawWords = json['words'];
+    final words = <WordToken>[];
+    if (rawWords is List) {
+      for (final item in rawWords) {
+        if (item is Map<String, dynamic>) {
+          words.add(WordToken.fromJson(item));
+        } else if (item is Map) {
+          words.add(WordToken.fromJson(Map<String, dynamic>.from(item)));
+        }
+      }
+    }
+    return CaptionBlock(
+      id: (json['id'] ?? 'block_0').toString(),
+      words: words,
+      isHighlighted: json['isHighlighted'] as bool? ?? false,
+      customRotationDeg: (json['customRotationDeg'] as num?)?.toDouble(),
     );
   }
 
@@ -54,9 +93,11 @@ class CaptionBlock {
     return other is CaptionBlock &&
         other.id == id &&
         listEquals(other.words, words) &&
-        other.isHighlighted == isHighlighted;
+        other.isHighlighted == isHighlighted &&
+        other.customRotationDeg == customRotationDeg;
   }
 
   @override
-  int get hashCode => Object.hash(id, Object.hashAll(words), isHighlighted);
+  int get hashCode =>
+      Object.hash(id, Object.hashAll(words), isHighlighted, customRotationDeg);
 }
