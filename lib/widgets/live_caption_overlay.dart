@@ -58,7 +58,6 @@ class _LiveCaptionOverlayState extends State<LiveCaptionOverlay> {
       videoWidth: widget.videoWidth,
       videoHeight: widget.videoHeight,
     );
-    final playResX = res.playResX.toDouble();
     final playResY = res.playResY.toDouble();
 
     return LayoutBuilder(
