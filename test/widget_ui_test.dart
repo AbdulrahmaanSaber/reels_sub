@@ -95,8 +95,11 @@ void main() {
     addTearDown(container.dispose);
 
     container.read(editorProvider.notifier).loadDemoSubtitles();
-    final initialBlocksCount = container.read(editorProvider).blocks.length;
-    expect(initialBlocksCount, greaterThan(0));
+    final initialWordCount = container
+        .read(editorProvider)
+        .blocks
+        .fold<int>(0, (sum, b) => sum + b.words.length);
+    expect(initialWordCount, greaterThan(0));
 
     await tester.pumpWidget(
       _buildTestApp(
@@ -113,6 +116,15 @@ void main() {
     expect(find.text('عروض الشارع والمحلات'), findsOneWidget);
     await tester.tap(find.text('عروض الشارع والمحلات'));
     await _pumpFrames(tester);
+    final blocksCountAfterTemplate = container.read(editorProvider).blocks.length;
+    expect(blocksCountAfterTemplate, greaterThan(0));
+    expect(
+      container
+          .read(editorProvider)
+          .blocks
+          .fold<int>(0, (sum, b) => sum + b.words.length),
+      initialWordCount,
+    );
     expect(
       container.read(editorProvider).selectedCommercialTemplateId,
       'street_offers',
@@ -144,7 +156,7 @@ void main() {
     await tester.tap(find.text('الوضع الاحترافي'));
     await _pumpFrames(tester);
     expect(find.byType(Tab), findsNWidgets(6));
-    expect(container.read(editorProvider).blocks.length, initialBlocksCount);
+    expect(container.read(editorProvider).blocks.length, blocksCountAfterTemplate);
     expect(
       container.read(editorProvider).videoFilter.preset,
       VideoFilterPreset.warmFresh,
