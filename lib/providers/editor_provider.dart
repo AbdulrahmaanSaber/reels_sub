@@ -1738,6 +1738,20 @@ class EditorNotifier extends Notifier<EditorState> {
     _scheduleAutoSave();
   }
 
+  void toggleWordHighlight(int blockIndex, int wordIndex) {
+    _recordUndoSnapshot();
+    final updated = CaptionEditorLogic.toggleWordHighlight(
+      state.blocks,
+      blockIndex,
+      wordIndex,
+    );
+    state = state.copyWith(
+      blocks: updated,
+      blocksVersion: state.blocksVersion + 1,
+    );
+    _scheduleAutoSave();
+  }
+
   void shiftAllTimings(double deltaSeconds) {
     if (state.blocks.isEmpty) return;
     _recordUndoSnapshot();
