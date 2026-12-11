@@ -1,0 +1,208 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:reels_sub/l10n/app_localizations.dart';
+import 'package:reels_sub/models/caption_block.dart';
+import 'package:reels_sub/models/reel_project.dart';
+import 'package:reels_sub/models/video_filter_config.dart';
+import 'package:reels_sub/models/word_token.dart';
+import 'package:reels_sub/providers/editor_provider.dart';
+import 'package:reels_sub/screens/editor_screen.dart';
+import 'package:reels_sub/screens/home_screen.dart';
+import 'package:reels_sub/theme/app_theme.dart';
+import 'package:reels_sub/widgets/export_dialog.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+Widget _buildTestApp({
+  required Widget child,
+  Locale locale = const Locale('ar'),
+  ProviderContainer? container,
+}) {
+  final app = MaterialApp(
+    theme: AppTheme.lightTheme,
+    darkTheme: AppTheme.darkTheme,
+    themeMode: ThemeMode.dark,
+    locale: locale,
+    supportedLocales: AppLocalizations.supportedLocales,
+    localizationsDelegates: const [
+      AppLocalizations.delegate,
+      GlobalMaterialLocalizations.delegate,
+      GlobalWidgetsLocalizations.delegate,
+      GlobalCupertinoLocalizations.delegate,
+    ],
+    home: child,
+  );
+  if (container != null) {
+    return UncontrolledProviderScope(container: container, child: app);
+  }
+  return ProviderScope(child: app);
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+  });
+
+  testWidgets('HomeScreen renders cleanly in Arabic RTL on small 360x640 screen without overflow',
+      (tester) async {
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final errors = <FlutterErrorDetails>[];
+    final prevOnError = FlutterError.onError;
+    FlutterError.onError = (details) {
+      errors.add(details);
+    };
+    addTearDown(() => FlutterError.onError = prevOnError);
+
+    await tester.pumpWidget(_buildTestApp(child: const HomeScreen()));
+    await tester.pumpAndSettle();
+
+    expect(find.text('ReelsSub'), findsOneWidget);
+    expect(find.text('فيديو جديد'), findsOneWidget);
+    expect(find.text('EN'), findsOneWidget);
+
+    // Switch UI language to English via top action button
+    await tester.tap(find.text('EN'));
+    await tester.pumpAndSettle();
+    expect(find.text('New Video'), findsOneWidget);
+
+    expect(errors, isEmpty);
+  });
+
+  testWidgets('EditorScreen switches Quick Mode (4 tabs) to Pro Mode (6 tabs) keeping edits and presets',
+      (tester) async {
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final errors = <FlutterErrorDetails>[];
+    final prevOnError = FlutterError.onError;
+    FlutterError.onError = (details) {
+      errors.add(details);
+    };
+    addTearDown(() => FlutterError.onError = prevOnError);
+
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+
+    container.read(editorProvider.notifier).loadDemoSubtitles();
+    final initialBlocksCount = container.read(editorProvider).blocks.length;
+    expect(initialBlocksCount, greaterThan(0));
+
+    await tester.pumpWidget(
+      _buildTestApp(
+        container: container,
+        child: const EditorScreen(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Quick Mode starts with 4 tabs
+    expect(find.byType(Tab), findsNWidgets(4));
+
+    // Tap commercial template 'عروض الشارع والمحلات' in Templates tab
+    expect(find.text('عروض الشارع والمحلات'), findsOneWidget);
+    await tester.tap(find.text('عروض الشارع والمحلات'));
+    await tester.pumpAndSettle();
+    expect(
+      container.read(editorProvider).style.appliedPresetId,
+      'orange_sticker_pop',
+    );
+    expect(
+      container.read(editorProvider).videoFilter.preset,
+      VideoFilterPreset.vibrantShop,
+    );
+
+    // Switch to Filters tab and tap Warm Fresh
+    await tester.tap(find.text('الفلاتر'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(VideoFilterPreset.warmFresh.labelAr));
+    await tester.pumpAndSettle();
+    expect(
+      container.read(editorProvider).videoFilter.preset,
+      VideoFilterPreset.warmFresh,
+    );
+
+    // Switch Quick Mode -> Pro Mode and confirm 6 tabs & preserved blocks
+    await tester.tap(find.text('الوضع الاحترافي'));
+    await tester.pumpAndSettle();
+    expect(find.byType(Tab), findsNWidgets(6));
+    expect(container.read(editorProvider).blocks.length, initialBlocksCount);
+    expect(
+      container.read(editorProvider).videoFilter.preset,
+      VideoFilterPreset.warmFresh,
+    );
+
+    expect(errors, isEmpty);
+  });
+
+  testWidgets('ExportDialog shows resolutions, formats, and unresolved price warning when project is reopened',
+      (tester) async {
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+
+    // Reopen a saved project with an AI price modification ('150' -> '180')
+    const savedProject = ReelProject(
+      id: 'proj_review',
+      name: 'فراخ الجمعة',
+      videoPath: '/tmp/nonexistent.mp4',
+      originalAsrTokens: [
+        WordToken(index: 0, text: 'كيلو', start: 0.0, end: 0.5),
+        WordToken(index: 1, text: 'بـ', start: 0.5, end: 0.8),
+        WordToken(index: 2, text: '150', start: 0.8, end: 1.3),
+        WordToken(index: 3, text: 'جنيه', start: 1.3, end: 1.8),
+      ],
+      aiCorrectedTokens: [
+        WordToken(index: 0, text: 'كيلو', start: 0.0, end: 0.5),
+        WordToken(index: 1, text: 'بـ', start: 0.5, end: 0.8),
+        WordToken(index: 2, text: '180', start: 0.8, end: 1.3),
+        WordToken(index: 3, text: 'جنيه', start: 1.3, end: 1.8),
+      ],
+      blocks: [
+        CaptionBlock(
+          id: 'b1',
+          words: [
+            WordToken(index: 0, text: 'كيلو', start: 0.0, end: 0.5),
+            WordToken(index: 1, text: 'بـ', start: 0.5, end: 0.8),
+            WordToken(index: 2, text: '180', start: 0.8, end: 1.3),
+            WordToken(index: 3, text: 'جنيه', start: 1.3, end: 1.8),
+          ],
+        ),
+      ],
+      createdAtMs: 100,
+      updatedAtMs: 200,
+    );
+
+    await container.read(editorProvider.notifier).openProject(savedProject);
+    expect(container.read(editorProvider).unresolvedHighReviewCount, greaterThan(0));
+
+    await tester.pumpWidget(
+      _buildTestApp(
+        container: container,
+        child: const Scaffold(
+          body: ExportDialog(
+            fallbackDurationSeconds: 10.0,
+            currentPositionSeconds: 0.0,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Non-blocking warning and export format/resolution options present
+    expect(find.textContaining('أسعار أو أرقام'), findsOneWidget);
+    expect(find.textContaining('720p'), findsOneWidget);
+    expect(find.textContaining('1080p'), findsOneWidget);
+    expect(find.textContaining('.SRT'), findsOneWidget);
+    expect(find.textContaining('.ASS'), findsOneWidget);
+  });
+}

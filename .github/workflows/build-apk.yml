@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - feat/reelssub-2.0
   workflow_dispatch:
 
 jobs:
@@ -30,10 +31,16 @@ jobs:
         run: flutter pub get
 
       - name: Run static analyzer
-        run: flutter analyze --no-fatal-infos
+        run: |
+          mkdir -p ci-logs
+          set -o pipefail
+          flutter analyze --no-fatal-infos | tee ci-logs/flutter_analyze.txt
 
       - name: Run unit tests
-        run: flutter test
+        run: |
+          mkdir -p ci-logs
+          set -o pipefail
+          flutter test -r expanded | tee ci-logs/flutter_test.txt
 
       - name: Ensure Android CMake 3.22.1 for native Whisper
         run: |
@@ -60,13 +67,34 @@ jobs:
       - name: Build release APKs (split per ABI)
         run: flutter build apk --release --split-per-abi
 
-      - name: Verify APK signature and size
+      - name: Verify APK signature, ABI contents, and metadata
         run: |
-          ls -lh build/app/outputs/flutter-apk/
-          SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
-          APKSIGNER=$(find "$SDK_DIR/build-tools" -name apksigner | sort -V | tail -n 1)
-          echo "Using apksigner: $APKSIGNER"
-          "$APKSIGNER" verify --verbose --print-certs build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+          mkdir -p ci-logs
+          {
+            echo "=== APK File Sizes ==="
+            ls -lh build/app/outputs/flutter-apk/
+            SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+            APKSIGNER=$(find "$SDK_DIR/build-tools" -name apksigner | sort -V | tail -n 1)
+            AAPT2=$(find "$SDK_DIR/build-tools" -name aapt2 | sort -V | tail -n 1)
+            echo "Using apksigner: $APKSIGNER"
+            echo "Using aapt2: $AAPT2"
+            for apk in build/app/outputs/flutter-apk/app-arm64-v8a-release.apk build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk; do
+              echo ""
+              echo "=== Inspecting $apk ==="
+              "$AAPT2" dump badging "$apk" | grep -E "^(package:|sdkVersion:|targetSdkVersion:|native-code:)" || true
+              echo "--- Native .so libraries ---"
+              unzip -l "$apk" | grep -E "lib/.*\.so$" || true
+              echo "--- Signature verification ---"
+              "$APKSIGNER" verify --verbose --print-certs "$apk"
+            done
+          } | tee ci-logs/apk_metadata.txt
+
+      - name: Upload CI verification logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ReelsSub-CI-Verification-Logs
+          path: ci-logs/
 
       - name: Upload arm64-v8a APK artifact
         uses: actions/upload-artifact@v7
