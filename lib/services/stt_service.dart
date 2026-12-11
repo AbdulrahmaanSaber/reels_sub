@@ -17,12 +17,17 @@ class SttService {
   Future<List<WordToken>> transcribeAudio({
     required String audioPath,
     required String apiKey,
+    List<String> vocabularyHints = const [],
     http.Client? client,
   }) async {
     final trimmedKey = apiKey.trim();
     if (trimmedKey.isEmpty) {
       throw ArgumentError('Groq API Key is required for transcription.');
     }
+
+    final promptText = vocabularyHints.isEmpty
+        ? _egyptianPrompt
+        : '$_egyptianPrompt مصطلحات المحل: ${vocabularyHints.take(15).join('، ')}.';
 
     final ownsClient = client == null;
     final httpClient = client ?? http.Client();
@@ -33,7 +38,7 @@ class SttService {
         ..fields['language'] = 'ar'
         ..fields['response_format'] = 'verbose_json'
         ..fields['timestamp_granularities[]'] = 'word'
-        ..fields['prompt'] = _egyptianPrompt
+        ..fields['prompt'] = promptText
         ..files.add(await http.MultipartFile.fromPath('file', audioPath));
 
       final streamed = await httpClient

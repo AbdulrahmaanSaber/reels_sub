@@ -152,6 +152,7 @@ Rules:
     required String apiKey,
     String modelId = SettingsService.defaultGeminiModel,
     String? audioMp3Path,
+    List<String> vocabularyHints = const [],
     http.Client? client,
     Duration timeout = const Duration(seconds: 45),
   }) async {
@@ -177,6 +178,7 @@ Rules:
       final userParts = await _buildUserParts(
         tokens: tokens,
         audioMp3Path: audioMp3Path,
+        vocabularyHints: vocabularyHints,
       );
       final hadInlineAudio = userParts.length > 1;
       var retriedTextOnly = false;
@@ -428,12 +430,18 @@ Rules:
   Future<List<Map<String, dynamic>>> _buildUserParts({
     required List<WordToken> tokens,
     required String? audioMp3Path,
+    List<String> vocabularyHints = const [],
   }) async {
     final indexedPayload = tokens
         .map((t) => <String, dynamic>{'i': t.index, 'w': t.text})
         .toList(growable: false);
 
     final parts = <Map<String, dynamic>>[
+      if (vocabularyHints.isNotEmpty)
+        {
+          'text': 'Brand/shop terms (use exact spelling if heard): '
+              '${vocabularyHints.take(25).join(', ')}',
+        },
       {'text': jsonEncode(indexedPayload)},
     ];
 

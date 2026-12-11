@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:reels_sub/models/offline_whisper_model.dart';
+import 'package:reels_sub/models/subtitle_style_config.dart';
 import 'package:reels_sub/models/word_token.dart';
 import 'package:reels_sub/services/egyptian_normalizer.dart';
 import 'package:whisper_ggml_plus/whisper_ggml_plus.dart';
@@ -133,6 +134,7 @@ class LocalWhisperService {
     required OfflineWhisperModel model,
     int threads = 4,
     double timeOffsetSeconds = 0.0,
+    NumeralStyle numeralStyle = NumeralStyle.western,
   }) async {
     final modelPath = await getModelFilePath(model);
     if (!await isModelDownloaded(model)) {
@@ -175,6 +177,7 @@ class LocalWhisperService {
           ),
         ],
         timeOffsetSeconds: timeOffsetSeconds,
+        numeralStyle: numeralStyle,
       );
     }
 
@@ -182,6 +185,7 @@ class LocalWhisperService {
       rawSegments,
       promptHint: _egyptianPrompt,
       timeOffsetSeconds: timeOffsetSeconds,
+      numeralStyle: numeralStyle,
     );
   }
 
@@ -191,6 +195,7 @@ class LocalWhisperService {
     List<({Duration from, Duration to, String text})> segments, {
     String? promptHint,
     double timeOffsetSeconds = 0.0,
+    NumeralStyle numeralStyle = NumeralStyle.western,
   }) {
     final tokens = <WordToken>[];
 
@@ -231,6 +236,9 @@ class LocalWhisperService {
       }
     }
 
-    return EgyptianDialectNormalizer.normalizeTokens(tokens);
+    return EgyptianDialectNormalizer.normalizeTokens(
+      tokens,
+      numeralStyle: numeralStyle,
+    );
   }
 }
