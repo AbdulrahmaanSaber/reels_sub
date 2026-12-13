@@ -112,7 +112,7 @@ void main() {
       notifier.updateStyle(
         container.read(editorProvider).style.copyWith(
               maxWordsPerBlock: 6,
-              groupingMode: GroupingMode.fixedWords,
+              groupingMode: GroupingMode.fixed,
             ),
         recordHistory: false,
       );
