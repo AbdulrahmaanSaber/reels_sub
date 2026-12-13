@@ -1,10 +1,9 @@
 import 'package:flutter/foundation.dart';
-import 'package:reels_sub/models/safe_zone_config.dart';
 import 'package:reels_sub/models/subtitle_style_config.dart';
 import 'package:reels_sub/models/video_filter_config.dart';
 
 /// High-level one-tap commercial template combining caption preset, video
-/// color filter, grouping density, safe-zone placement, and optional motion.
+/// color filter, grouping density, and optional motion.
 @immutable
 class CommercialTemplate {
   const CommercialTemplate({
@@ -15,7 +14,6 @@ class CommercialTemplate {
     required this.descriptionAr,
     required this.captionPreset,
     required this.videoFilter,
-    this.recommendedSafeZone = SafeZonePlatform.instagramReels,
     this.enableOpeningHookSuggestion = false,
     this.isCustom = false,
   });
@@ -27,7 +25,6 @@ class CommercialTemplate {
   final String descriptionAr;
   final SubtitleStylePreset captionPreset;
   final VideoFilterConfig videoFilter;
-  final SafeZonePlatform recommendedSafeZone;
   final bool enableOpeningHookSuggestion;
   final bool isCustom;
 

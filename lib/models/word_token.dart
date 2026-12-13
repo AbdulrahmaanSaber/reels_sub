@@ -12,6 +12,8 @@ class WordToken {
     this.isEstimatedTiming = false,
     this.confidence,
     this.highlightOverride,
+    this.originalStart,
+    this.originalEnd,
   });
 
   final int index;
@@ -30,6 +32,11 @@ class WordToken {
   /// `false` suppress highlight, `null` follow automatic smart rules).
   final bool? highlightOverride;
 
+  /// Snapshot of pre-adjustment timing when the user manually moves block bounds,
+  /// enabling 1-tap Reset Timing.
+  final double? originalStart;
+  final double? originalEnd;
+
   WordToken copyWith({
     int? index,
     String? text,
@@ -41,6 +48,9 @@ class WordToken {
     bool clearConfidence = false,
     bool? highlightOverride,
     bool clearHighlightOverride = false,
+    double? originalStart,
+    double? originalEnd,
+    bool clearOriginalTiming = false,
   }) {
     return WordToken(
       index: index ?? this.index,
@@ -53,6 +63,10 @@ class WordToken {
       highlightOverride: clearHighlightOverride
           ? null
           : (highlightOverride ?? this.highlightOverride),
+      originalStart:
+          clearOriginalTiming ? null : (originalStart ?? this.originalStart),
+      originalEnd:
+          clearOriginalTiming ? null : (originalEnd ?? this.originalEnd),
     );
   }
 
@@ -66,6 +80,8 @@ class WordToken {
       if (isEstimatedTiming) 'isEstimatedTiming': true,
       if (confidence != null) 'confidence': confidence,
       if (highlightOverride != null) 'highlightOverride': highlightOverride,
+      if (originalStart != null) 'originalStart': originalStart,
+      if (originalEnd != null) 'originalEnd': originalEnd,
     };
   }
 
@@ -79,6 +95,8 @@ class WordToken {
       isEstimatedTiming: json['isEstimatedTiming'] as bool? ?? false,
       confidence: (json['confidence'] as num?)?.toDouble(),
       highlightOverride: json['highlightOverride'] as bool?,
+      originalStart: (json['originalStart'] as num?)?.toDouble(),
+      originalEnd: (json['originalEnd'] as num?)?.toDouble(),
     );
   }
 
@@ -93,7 +111,9 @@ class WordToken {
         other.startsNewLine == startsNewLine &&
         other.isEstimatedTiming == isEstimatedTiming &&
         other.confidence == confidence &&
-        other.highlightOverride == highlightOverride;
+        other.highlightOverride == highlightOverride &&
+        other.originalStart == originalStart &&
+        other.originalEnd == originalEnd;
   }
 
   @override
@@ -106,5 +126,7 @@ class WordToken {
         isEstimatedTiming,
         confidence,
         highlightOverride,
+        originalStart,
+        originalEnd,
       );
 }

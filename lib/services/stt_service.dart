@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:http/http.dart' as http;
 import 'package:reels_sub/models/word_token.dart';
+import 'package:reels_sub/services/caption_text_sanitizer.dart';
 
 /// Stage 1 speech-to-text service powered by Groq Whisper, plus offline Demo & SRT import.
 class SttService {
@@ -206,8 +207,9 @@ class SttService {
 
       final cueWords = <({String word, bool startsNewLine})>[];
       for (var lineIdx = 0; lineIdx < textLines.length; lineIdx++) {
-        final cleanedLine =
-            textLines[lineIdx].replaceAll(RegExp(r'<[^>]+>'), '').trim();
+        final cleanedLine = CaptionTextSanitizer.stripBidiControls(
+          textLines[lineIdx].replaceAll(RegExp(r'<[^>]+>'), ''),
+        ).trim();
         final words = cleanedLine
             .split(RegExp(r'\s+'))
             .where((w) => w.isNotEmpty)

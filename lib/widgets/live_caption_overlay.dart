@@ -248,7 +248,7 @@ class _LiveCaptionOverlayState extends State<LiveCaptionOverlay> {
     Widget captionBody = _OutlinedSubtitleLines(
       lines: slice.lines,
       blockHighlighted: slice.blockHighlighted,
-      activeTokenIndex: slice.activeTokenIndex,
+      activeWordPos: slice.activeWordPos,
       style: style,
       fontSize: scaledFontSize,
       strokeWidth: scaledStroke,
@@ -399,7 +399,12 @@ class _LiveCaptionOverlayState extends State<LiveCaptionOverlay> {
         continue;
       }
 
-      final activeWord = _findActiveWord(block.words);
+      final activeEvent = CanonicalRenderSpec.resolveActiveWordEventAt(
+        block,
+        widget.positionSeconds,
+      );
+      final activePos = activeEvent?.activeWordPos ?? 0;
+      final activeWord = block.words[activePos];
       final elapsed = (widget.positionSeconds - block.start).clamp(0.0, 10.0);
       final rotDeg =
           CanonicalRenderSpec.deterministicRotationDeg(block, widget.style);
@@ -410,7 +415,7 @@ class _LiveCaptionOverlayState extends State<LiveCaptionOverlay> {
             blockIndex: bIdx,
             lines: _splitWordsIntoLines(block.words),
             blockHighlighted: block.isHighlighted,
-            activeTokenIndex: null,
+            activeWordPos: null,
             eventElapsedSeconds: elapsed,
             rotationDeg: rotDeg,
           );
@@ -421,7 +426,7 @@ class _LiveCaptionOverlayState extends State<LiveCaptionOverlay> {
             blockIndex: bIdx,
             lines: _splitWordsIntoLines(block.words),
             blockHighlighted: block.isHighlighted,
-            activeTokenIndex: activeWord.index,
+            activeWordPos: activePos,
             eventElapsedSeconds: elapsed,
             rotationDeg: rotDeg,
           );
@@ -432,45 +437,30 @@ class _LiveCaptionOverlayState extends State<LiveCaptionOverlay> {
               [activeWord],
             ],
             blockHighlighted: block.isHighlighted,
-            activeTokenIndex: activeWord.index,
+            activeWordPos: activePos,
             eventElapsedSeconds:
                 (widget.positionSeconds - activeWord.start).clamp(0.0, 10.0),
             rotationDeg: rotDeg,
           );
         case TemplateType.cumulative:
           final visible = <WordToken>[];
-          for (final w in block.words) {
-            if (widget.positionSeconds >= w.start) {
+          for (var wIdx = 0; wIdx < block.words.length; wIdx++) {
+            final w = block.words[wIdx];
+            if (widget.positionSeconds >= w.start || wIdx == 0) {
               visible.add(w);
             }
-          }
-          if (visible.isEmpty) {
-            visible.add(block.words.first);
           }
           return _CaptionSlice(
             blockIndex: bIdx,
             lines: _splitWordsIntoLines(visible),
             blockHighlighted: block.isHighlighted,
-            activeTokenIndex: null,
+            activeWordPos: null,
             eventElapsedSeconds: elapsed,
             rotationDeg: rotDeg,
           );
       }
     }
     return null;
-  }
-
-  WordToken _findActiveWord(List<WordToken> words) {
-    for (final w in words) {
-      if (widget.positionSeconds >= w.start &&
-          widget.positionSeconds <= w.end) {
-        return w;
-      }
-    }
-    return words.lastWhere(
-      (w) => widget.positionSeconds >= w.start,
-      orElse: () => words.first,
-    );
   }
 
   List<List<WordToken>> _splitWordsIntoLines(List<WordToken> words) {
@@ -496,7 +486,7 @@ class _CaptionSlice {
     required this.blockIndex,
     required this.lines,
     required this.blockHighlighted,
-    required this.activeTokenIndex,
+    required this.activeWordPos,
     required this.eventElapsedSeconds,
     required this.rotationDeg,
   });
@@ -504,7 +494,7 @@ class _CaptionSlice {
   final int blockIndex;
   final List<List<WordToken>> lines;
   final bool blockHighlighted;
-  final int? activeTokenIndex;
+  final int? activeWordPos;
   final double eventElapsedSeconds;
   final double rotationDeg;
 }
@@ -513,7 +503,7 @@ class _OutlinedSubtitleLines extends StatelessWidget {
   const _OutlinedSubtitleLines({
     required this.lines,
     required this.blockHighlighted,
-    required this.activeTokenIndex,
+    required this.activeWordPos,
     required this.style,
     required this.fontSize,
     required this.strokeWidth,
@@ -522,7 +512,7 @@ class _OutlinedSubtitleLines extends StatelessWidget {
 
   final List<List<WordToken>> lines;
   final bool blockHighlighted;
-  final int? activeTokenIndex;
+  final int? activeWordPos;
   final SubtitleStyleConfig style;
   final double fontSize;
   final double strokeWidth;
@@ -536,9 +526,12 @@ class _OutlinedSubtitleLines extends StatelessWidget {
       CaptionAlignment.right => TextAlign.right,
     };
 
+    var globalOffset = 0;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: lines.map((lineWords) {
+        final lineStartOffset = globalOffset;
+        globalOffset += lineWords.length;
         return Padding(
           padding: const EdgeInsets.symmetric(vertical: 1.5),
           child: Stack(
@@ -548,12 +541,20 @@ class _OutlinedSubtitleLines extends StatelessWidget {
                 RichText(
                   textAlign: textAlign,
                   textDirection: TextDirection.rtl,
-                  text: _buildLineSpan(lineWords, isStroke: true),
+                  text: _buildLineSpan(
+                    lineWords,
+                    lineStartOffset: lineStartOffset,
+                    isStroke: true,
+                  ),
                 ),
               RichText(
                 textAlign: textAlign,
                 textDirection: TextDirection.rtl,
-                text: _buildLineSpan(lineWords, isStroke: false),
+                text: _buildLineSpan(
+                  lineWords,
+                  lineStartOffset: lineStartOffset,
+                  isStroke: false,
+                ),
               ),
             ],
           ),
@@ -564,21 +565,24 @@ class _OutlinedSubtitleLines extends StatelessWidget {
 
   TextSpan _buildLineSpan(
     List<WordToken> lineWords, {
+    required int lineStartOffset,
     required bool isStroke,
   }) {
-    final isActiveWordMode = activeTokenIndex != null &&
+    final isActiveWordMode = activeWordPos != null &&
         style.templateType != TemplateType.wordByWord;
     final isFocusFade = style.templateType == TemplateType.focusFade;
     final activeMult = CanonicalRenderSpec.activeScaleForEmphasis(
       style.emphasisLevel,
       isActiveWordMode: isActiveWordMode,
+      isFocusFade: isFocusFade,
     );
 
     final children = <InlineSpan>[];
     for (var i = 0; i < lineWords.length; i++) {
       final w = lineWords[i];
+      final wordPosInBlock = lineStartOffset + i;
       final next = i + 1 < lineWords.length ? lineWords[i + 1].text : null;
-      final isSpokenWord = activeTokenIndex == w.index;
+      final isSpokenWord = activeWordPos == wordPosInBlock;
       final isAutoHighlight = !isActiveWordMode &&
           SmartHighlightService.shouldHighlightWord(
             w,

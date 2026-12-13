@@ -134,7 +134,16 @@ class AppLocalizations {
   String get brandKits => _t('Brand Kits', 'هويات المحل (Brand Kits)');
   String get applyBrandKit => _t('Apply Brand Kit', 'تطبيق هوية المحل');
   String get manageBrandKits => _t('Manage Brand Kits', 'إدارة الهويات');
-  String get safeZones => _t('Social Safe Zones', 'حدود المنصات الآمنة');
+
+  // Caption Timing Slider
+  String get captionTiming => _t('Caption Timing', 'توقيت السطر');
+  String get captionStart => _t('Start', 'البداية');
+  String get captionEnd => _t('End', 'النهاية');
+  String get captionDuration => _t('Duration', 'المدة');
+  String get resetTiming => _t('Reset timing', 'إعادة التوقيت');
+  String get playCaption => _t('Play caption', 'تشغيل السطر');
+  String get fullVideoRange => _t('Full', 'كامل');
+  String get secondsShort => _t('s', 'ث');
 
   // Smart Review & Personal Dictionary
   String get smartReview => _t('Smart Review', 'مراجعة الترجمة');

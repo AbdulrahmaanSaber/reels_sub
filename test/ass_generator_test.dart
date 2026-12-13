@@ -50,11 +50,11 @@ void main() {
     expect(verticalAss, contains('PlayResY: 1920'));
     expect(
       verticalAss,
-      contains('Style: Default,Cairo,82,&H001414FF,&H001414FF,&H00FFFFFF,&H90000000,-1,0,0,0,100,100,0,0,1,7.0,4.0,2,45,45,380,1'),
+      contains('Style: Default,Cairo,82,&H001414FF,&H001414FF,&H00FFFFFF,&H90000000,-1,0,0,0,100,100,0,0,1,7.0,4.0,2,45,45,380,-1'),
     );
     expect(
       verticalAss,
-      contains('Style: Highlight,Cairo,102,&H000000FF,&H000000FF,&H00FFFFFF,&HA0000000,-1,0,0,0,100,100,0,0,1,9.0,5.0,2,45,45,380,1'),
+      contains('Style: Highlight,Cairo,102,&H000000FF,&H000000FF,&H00FFFFFF,&HA0000000,-1,0,0,0,100,100,0,0,1,9.0,5.0,2,45,45,380,-1'),
     );
     expect(verticalAss, contains(r'{\fscx95\fscy95\t(0,60,\fscx100\fscy100)}'));
     expect(verticalAss, contains(r'\N'));

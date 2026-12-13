@@ -9,6 +9,7 @@ import 'package:reels_sub/models/offline_whisper_model.dart';
 import 'package:reels_sub/models/transcription_report.dart';
 import 'package:reels_sub/providers/editor_provider.dart';
 import 'package:reels_sub/providers/settings_provider.dart';
+import 'package:reels_sub/services/caption_text_sanitizer.dart';
 import 'package:reels_sub/services/settings_service.dart';
 import 'package:reels_sub/widgets/brand_kit_manager_sheet.dart';
 import 'package:reels_sub/widgets/export_dialog.dart';
@@ -17,7 +18,6 @@ import 'package:reels_sub/widgets/live_caption_overlay.dart';
 import 'package:reels_sub/widgets/overlays_tab.dart';
 import 'package:reels_sub/widgets/personal_dictionary_sheet.dart';
 import 'package:reels_sub/widgets/pipeline_inspector_sheet.dart';
-import 'package:reels_sub/widgets/safe_zone_overlay.dart';
 import 'package:reels_sub/widgets/settings_dialog.dart';
 import 'package:reels_sub/widgets/smart_review_sheet.dart';
 import 'package:reels_sub/widgets/style_tab.dart';
@@ -45,6 +45,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
   final ValueNotifier<bool> _isPlayingNotifier = ValueNotifier<bool>(false);
 
   double _durationSeconds = 0.0;
+  double? _playStopAtSeconds;
   bool _isInitialized = false;
   bool _compareOriginalVideo = false;
   String? _loadedVideoPath;
@@ -129,6 +130,12 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
     if ((pos - _positionNotifier.value).abs() >= 0.025) {
       _positionNotifier.value = pos;
     }
+    if (playing &&
+        _playStopAtSeconds != null &&
+        pos >= _playStopAtSeconds! - 0.02) {
+      _playStopAtSeconds = null;
+      controller.pause();
+    }
     if (_isPlayingNotifier.value != playing) {
       _isPlayingNotifier.value = playing;
     }
@@ -148,6 +155,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
   }
 
   Future<void> _seekToSeconds(double seconds) async {
+    _playStopAtSeconds = null;
     final controller = _controller;
     if (controller == null || !_isInitialized) return;
     final maxDur = _durationSeconds > 0 ? _durationSeconds : 3600.0;
@@ -166,7 +174,17 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
     }
   }
 
+  Future<void> _playBlockRange(double start, double end) async {
+    await _seekToSeconds(start);
+    _playStopAtSeconds = end > start ? end : start + 0.5;
+    final controller = _controller;
+    if (controller != null && _isInitialized && !controller.value.isPlaying) {
+      await controller.play();
+    }
+  }
+
   void _togglePlayback() {
+    _playStopAtSeconds = null;
     final controller = _controller;
     if (controller == null || !_isInitialized) return;
     if (controller.value.isPlaying) {
@@ -227,14 +245,22 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(l10n.tabText),
-        content: TextField(
-          controller: ctrl,
+        content: Directionality(
           textDirection: TextDirection.rtl,
-          keyboardType: TextInputType.multiline,
-          textInputAction: TextInputAction.newline,
-          maxLines: null,
-          autofocus: true,
-          decoration: const InputDecoration(border: OutlineInputBorder()),
+          child: TextField(
+            controller: ctrl,
+            textDirection: TextDirection.rtl,
+            textAlign: TextAlign.start,
+            keyboardType: TextInputType.multiline,
+            textInputAction: TextInputAction.newline,
+            maxLines: null,
+            autofocus: true,
+            style: arabicEditorFieldTextStyle.copyWith(
+              color: Theme.of(ctx).colorScheme.onSurface,
+            ),
+            inputFormatters: const [ArabicBidiSanitizingFormatter()],
+            decoration: const InputDecoration(border: OutlineInputBorder()),
+          ),
         ),
         actions: [
           TextButton(
@@ -726,9 +752,6 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                                               child: VideoPlayer(_controller!),
                                             ),
                                           ),
-                                          SafeZoneOverlay(
-                                            platform: state.safeZonePlatform,
-                                          ),
                                           ValueListenableBuilder<bool>(
                                             valueListenable: _isPlayingNotifier,
                                             builder: (_, isPlaying, _) {
@@ -1004,6 +1027,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                                 _QuickTextReviewTab(
                                   onSeekToSeconds: _seekToSeconds,
                                   onPlaySnippetSeconds: _playSnippetAt,
+                                  onPlayBlockRange: _playBlockRange,
                                 ),
                               ]
                             : [
@@ -1011,10 +1035,12 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                                 const StyleTab(),
                                 TextEditorTab(
                                   onSeekToSeconds: _seekToSeconds,
+                                  onPlayBlockRange: _playBlockRange,
                                 ),
                                 TimelineTab(
                                   positionListenable: _positionNotifier,
                                   onSeekToSeconds: _seekToSeconds,
+                                  onPlayBlockRange: _playBlockRange,
                                 ),
                                 const OverlaysTab(isQuickMode: false),
                                 const FiltersTab(
@@ -1051,10 +1077,12 @@ class _QuickTextReviewTab extends ConsumerWidget {
   const _QuickTextReviewTab({
     required this.onSeekToSeconds,
     required this.onPlaySnippetSeconds,
+    required this.onPlayBlockRange,
   });
 
   final ValueChanged<double> onSeekToSeconds;
   final ValueChanged<double> onPlaySnippetSeconds;
+  final void Function(double start, double end) onPlayBlockRange;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -1099,7 +1127,10 @@ class _QuickTextReviewTab extends ConsumerWidget {
             ),
           ),
         Expanded(
-          child: TextEditorTab(onSeekToSeconds: onSeekToSeconds),
+          child: TextEditorTab(
+            onSeekToSeconds: onSeekToSeconds,
+            onPlayBlockRange: onPlayBlockRange,
+          ),
         ),
       ],
     );

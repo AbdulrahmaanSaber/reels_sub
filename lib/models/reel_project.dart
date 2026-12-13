@@ -2,7 +2,6 @@ import 'package:flutter/foundation.dart';
 import 'package:reels_sub/models/caption_block.dart';
 import 'package:reels_sub/models/export_config.dart';
 import 'package:reels_sub/models/overlay_layer.dart';
-import 'package:reels_sub/models/safe_zone_config.dart';
 import 'package:reels_sub/models/subtitle_style_config.dart';
 import 'package:reels_sub/models/video_filter_config.dart';
 import 'package:reels_sub/models/word_token.dart';
@@ -33,7 +32,6 @@ class ReelProject {
     this.brandKitId,
     this.selectedCommercialTemplateId,
     this.exportConfig = const ExportConfig(),
-    this.safeZonePlatform = SafeZonePlatform.none,
     this.lastExportedPath,
     this.exportCount = 0,
     required this.createdAtMs,
@@ -58,7 +56,6 @@ class ReelProject {
   final String? brandKitId;
   final String? selectedCommercialTemplateId;
   final ExportConfig exportConfig;
-  final SafeZonePlatform safeZonePlatform;
   final String? lastExportedPath;
   final int exportCount;
   final int createdAtMs;
@@ -94,7 +91,6 @@ class ReelProject {
     String? selectedCommercialTemplateId,
     bool clearCommercialTemplateId = false,
     ExportConfig? exportConfig,
-    SafeZonePlatform? safeZonePlatform,
     String? lastExportedPath,
     int? exportCount,
     int? createdAtMs,
@@ -122,7 +118,6 @@ class ReelProject {
           ? null
           : (selectedCommercialTemplateId ?? this.selectedCommercialTemplateId),
       exportConfig: exportConfig ?? this.exportConfig,
-      safeZonePlatform: safeZonePlatform ?? this.safeZonePlatform,
       lastExportedPath: lastExportedPath ?? this.lastExportedPath,
       exportCount: exportCount ?? this.exportCount,
       createdAtMs: createdAtMs ?? this.createdAtMs,
@@ -153,7 +148,6 @@ class ReelProject {
       if (selectedCommercialTemplateId != null)
         'selectedCommercialTemplateId': selectedCommercialTemplateId,
       'exportConfig': exportConfig.toJson(),
-      'safeZonePlatform': safeZonePlatform.name,
       if (lastExportedPath != null) 'lastExportedPath': lastExportedPath,
       'exportCount': exportCount,
       'createdAtMs': createdAtMs,
@@ -235,8 +229,6 @@ class ReelProject {
               Map<String, dynamic>.from(json['exportConfig'] as Map),
             )
           : const ExportConfig(),
-      safeZonePlatform:
-          SafeZonePlatform.fromName(json['safeZonePlatform']?.toString()),
       lastExportedPath: json['lastExportedPath']?.toString(),
       exportCount: (json['exportCount'] as num?)?.toInt() ?? 0,
       createdAtMs: (json['createdAtMs'] as num?)?.toInt() ?? nowMs,

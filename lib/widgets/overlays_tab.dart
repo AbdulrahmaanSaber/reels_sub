@@ -5,9 +5,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:reels_sub/l10n/app_localizations.dart';
 import 'package:reels_sub/models/overlay_layer.dart';
-import 'package:reels_sub/models/safe_zone_config.dart';
 import 'package:reels_sub/providers/brand_kits_provider.dart';
 import 'package:reels_sub/providers/editor_provider.dart';
+import 'package:reels_sub/services/caption_text_sanitizer.dart';
 import 'package:reels_sub/widgets/brand_kit_manager_sheet.dart';
 
 class OverlaysTab extends ConsumerStatefulWidget {
@@ -78,25 +78,33 @@ class _OverlaysTabState extends ConsumerState<OverlaysTab> {
           style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
         ),
         const SizedBox(height: 8),
-        TextField(
-          controller: _hookController,
+        Directionality(
           textDirection: TextDirection.rtl,
-          maxLines: 2,
-          decoration: InputDecoration(
-            hintText: l10n.hookHint,
-            border: const OutlineInputBorder(),
-            isDense: true,
-            suffixIcon: IconButton(
-              icon: const Icon(Icons.clear, size: 18),
-              onPressed: () {
-                _hookController.clear();
-                notifier.setOpeningHook(text: '');
-              },
+          child: TextField(
+            controller: _hookController,
+            textDirection: TextDirection.rtl,
+            textAlign: TextAlign.start,
+            maxLines: 2,
+            style: arabicEditorFieldTextStyle.copyWith(
+              color: Theme.of(context).colorScheme.onSurface,
             ),
-          ),
-          onChanged: (val) => notifier.setOpeningHook(
-            text: val,
-            durationSeconds: _entireVideoHook ? null : _hookDuration,
+            inputFormatters: const [ArabicBidiSanitizingFormatter()],
+            decoration: InputDecoration(
+              hintText: l10n.hookHint,
+              border: const OutlineInputBorder(),
+              isDense: true,
+              suffixIcon: IconButton(
+                icon: const Icon(Icons.clear, size: 18),
+                onPressed: () {
+                  _hookController.clear();
+                  notifier.setOpeningHook(text: '');
+                },
+              ),
+            ),
+            onChanged: (val) => notifier.setOpeningHook(
+              text: val,
+              durationSeconds: _entireVideoHook ? null : _hookDuration,
+            ),
           ),
         ),
         const SizedBox(height: 8),
@@ -293,35 +301,22 @@ class _OverlaysTabState extends ConsumerState<OverlaysTab> {
             style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
           ),
           const SizedBox(height: 6),
-          TextField(
-            controller: _contactController,
+          Directionality(
             textDirection: TextDirection.rtl,
-            decoration: const InputDecoration(
-              hintText: 'اسم المحل • واتساب 010...',
-              border: OutlineInputBorder(),
-              isDense: true,
-            ),
-            onChanged: notifier.setContactOverlay,
-          ),
-          const SizedBox(height: 12),
-          Text(
-            l10n.safeZones,
-            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-          ),
-          const SizedBox(height: 6),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: SafeZonePlatform.values.map((p) {
-                return Padding(
-                  padding: const EdgeInsets.only(right: 6),
-                  child: ChoiceChip(
-                    label: Text(l10n.isArabic ? p.labelAr : p.labelEn),
-                    selected: state.safeZonePlatform == p,
-                    onSelected: (_) => notifier.updateSafeZonePlatform(p),
-                  ),
-                );
-              }).toList(),
+            child: TextField(
+              controller: _contactController,
+              textDirection: TextDirection.rtl,
+              textAlign: TextAlign.start,
+              style: arabicEditorFieldTextStyle.copyWith(
+                color: Theme.of(context).colorScheme.onSurface,
+              ),
+              inputFormatters: const [ArabicBidiSanitizingFormatter()],
+              decoration: const InputDecoration(
+                hintText: 'اسم المحل • واتساب 010...',
+                border: OutlineInputBorder(),
+                isDense: true,
+              ),
+              onChanged: notifier.setContactOverlay,
             ),
           ),
         ],

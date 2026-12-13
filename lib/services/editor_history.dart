@@ -1,7 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:reels_sub/models/caption_block.dart';
 import 'package:reels_sub/models/overlay_layer.dart';
-import 'package:reels_sub/models/safe_zone_config.dart';
 import 'package:reels_sub/models/subtitle_style_config.dart';
 import 'package:reels_sub/models/video_filter_config.dart';
 
@@ -15,7 +14,6 @@ class EditorSnapshot {
     required this.style,
     required this.videoFilter,
     required this.overlays,
-    required this.safeZonePlatform,
     this.selectedCommercialTemplateId,
   });
 
@@ -23,7 +21,6 @@ class EditorSnapshot {
   final SubtitleStyleConfig style;
   final VideoFilterConfig videoFilter;
   final List<OverlayLayer> overlays;
-  final SafeZonePlatform safeZonePlatform;
   final String? selectedCommercialTemplateId;
 
   @override
@@ -34,7 +31,6 @@ class EditorSnapshot {
         other.style == style &&
         other.videoFilter == videoFilter &&
         listEquals(other.overlays, overlays) &&
-        other.safeZonePlatform == safeZonePlatform &&
         other.selectedCommercialTemplateId == selectedCommercialTemplateId;
   }
 
@@ -44,7 +40,6 @@ class EditorSnapshot {
         style,
         videoFilter,
         Object.hashAll(overlays),
-        safeZonePlatform,
         selectedCommercialTemplateId,
       );
 }

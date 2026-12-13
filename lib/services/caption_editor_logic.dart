@@ -4,6 +4,7 @@ import 'package:reels_sub/models/caption_block.dart';
 import 'package:reels_sub/models/subtitle_style_config.dart';
 import 'package:reels_sub/models/word_token.dart';
 import 'package:reels_sub/services/ass_generator.dart';
+import 'package:reels_sub/services/caption_text_sanitizer.dart';
 import 'package:reels_sub/services/smart_highlight_service.dart';
 
 /// CapCut-style block grouping (Smart / Fixed / Manual), smart 2-line wrapping,
@@ -197,8 +198,7 @@ class CaptionEditorLogic {
     CaptionBlock block,
     String editedText,
   ) {
-    final normalized =
-        editedText.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
+    final normalized = CaptionTextSanitizer.sanitizeForEditing(editedText);
     final lines = normalized.split('\n');
 
     final parsedWords = <({String text, bool startsNewLine})>[];
@@ -392,6 +392,9 @@ class CaptionEditorLogic {
 
   /// Adjusts a single block's `[newStart, newEnd]` safely without negative times,
   /// zero/inverted duration, unintended overlaps, or exceeding video duration.
+  /// Snapshots `originalStart`/`originalEnd` before the first manual edit so
+  /// Reset can restore the exact pre-edit timing, and handles both pure shifts
+  /// and boundary resizes cleanly while keeping all word timings inside `[newStart, newEnd]`.
   static List<CaptionBlock> updateBlockTiming(
     List<CaptionBlock> blocks,
     int blockIndex,
@@ -429,19 +432,84 @@ class CaptionEditorLogic {
 
     final oldStart = target.start;
     final oldSpan = math.max(0.08, target.end - oldStart);
-    final newSpan = safeEnd - safeStart;
+    final newSpan = math.max(0.20, safeEnd - safeStart);
+    final isPureShift = (newSpan - oldSpan).abs() < 0.005;
+    final shiftDelta = safeStart - oldStart;
 
-    final scaledWords = target.words.map((w) {
-      final relStart = (w.start - oldStart) / oldSpan;
-      final relEnd = (w.end - oldStart) / oldSpan;
+    final scaledWords = <WordToken>[];
+    for (var i = 0; i < target.words.length; i++) {
+      final w = target.words[i];
+      final origS = w.originalStart ?? w.start;
+      final origE = w.originalEnd ?? w.end;
+
+      double wStart;
+      double wEnd;
+      if (isPureShift) {
+        wStart = (w.start + shiftDelta).clamp(safeStart, safeEnd);
+        wEnd = (w.end + shiftDelta).clamp(wStart, safeEnd);
+      } else {
+        final relStart = ((w.start - oldStart) / oldSpan).clamp(0.0, 1.0);
+        final relEnd = ((w.end - oldStart) / oldSpan).clamp(relStart, 1.0);
+        wStart = (safeStart + relStart * newSpan).clamp(safeStart, safeEnd);
+        wEnd = (safeStart + relEnd * newSpan).clamp(wStart, safeEnd);
+      }
+
+      if (i == 0) wStart = safeStart;
+      if (i == target.words.length - 1) wEnd = safeEnd;
+
+      scaledWords.add(
+        w.copyWith(
+          start: wStart,
+          end: wEnd,
+          originalStart: origS,
+          originalEnd: origE,
+        ),
+      );
+    }
+
+    final updated = List<CaptionBlock>.from(blocks);
+    updated[blockIndex] = target.copyWith(words: scaledWords);
+    return updated;
+  }
+
+  /// Restores a block's words to their pre-manual-adjustment timing (`originalStart`/
+  /// `originalEnd`), safely clamped within non-overlapping neighbor bounds.
+  static List<CaptionBlock> resetBlockTiming(
+    List<CaptionBlock> blocks,
+    int blockIndex, {
+    double? videoDurationSeconds,
+    bool allowOverlap = false,
+  }) {
+    if (blockIndex < 0 || blockIndex >= blocks.length) return blocks;
+    final target = blocks[blockIndex];
+    if (target.words.isEmpty) return blocks;
+
+    final minAllowed = (!allowOverlap && blockIndex > 0)
+        ? blocks[blockIndex - 1].end
+        : 0.0;
+    final nextNeighborStart =
+        (!allowOverlap && blockIndex + 1 < blocks.length)
+            ? blocks[blockIndex + 1].start
+            : double.infinity;
+    final vidMax = (videoDurationSeconds != null && videoDurationSeconds > 0)
+        ? videoDurationSeconds
+        : double.infinity;
+    final maxAllowed = math.min(nextNeighborStart, vidMax);
+
+    final restored = target.words.map((w) {
+      final rawS = w.originalStart ?? w.start;
+      final rawE = w.originalEnd ?? w.end;
+      final s = rawS.clamp(minAllowed, maxAllowed);
+      final e = math.max(s + 0.04, rawE).clamp(s, maxAllowed);
       return w.copyWith(
-        start: safeStart + relStart * newSpan,
-        end: safeStart + relEnd * newSpan,
+        start: s,
+        end: e,
+        clearOriginalTiming: true,
       );
     }).toList(growable: false);
 
     final updated = List<CaptionBlock>.from(blocks);
-    updated[blockIndex] = target.copyWith(words: scaledWords);
+    updated[blockIndex] = target.copyWith(words: restored);
     return updated;
   }
 

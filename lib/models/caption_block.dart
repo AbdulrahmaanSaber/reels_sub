@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:reels_sub/models/word_token.dart';
+import 'package:reels_sub/services/caption_text_sanitizer.dart';
 
 /// A CapCut-style subtitle group containing one or more timed [WordToken]s.
 @immutable
@@ -23,8 +24,18 @@ class CaptionBlock {
 
   double get end => words.isEmpty ? 0.0 : words.last.end;
 
+  double get duration => (end - start).clamp(0.0, double.infinity);
+
+  bool get hasManualTimingOverride => words.any(
+        (w) =>
+            w.originalStart != null &&
+            ((w.start - w.originalStart!).abs() > 0.005 ||
+                (w.end - (w.originalEnd ?? w.end)).abs() > 0.005),
+      );
+
   /// Joins words with spaces and inserts `\n` wherever `startsNewLine == true`
-  /// (after the first word in the block).
+  /// (after the first word in the block), returning clean raw logical text free
+  /// of invisible Unicode directional controls.
   String get editableText {
     if (words.isEmpty) return '';
     final buffer = StringBuffer();
@@ -33,7 +44,7 @@ class CaptionBlock {
       if (i > 0) {
         buffer.write(word.startsNewLine ? '\n' : ' ');
       }
-      buffer.write(word.text);
+      buffer.write(CaptionTextSanitizer.stripBidiControls(word.text));
     }
     return buffer.toString();
   }

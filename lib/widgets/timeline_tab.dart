@@ -5,16 +5,19 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:reels_sub/l10n/app_localizations.dart';
 import 'package:reels_sub/providers/editor_provider.dart';
+import 'package:reels_sub/widgets/caption_timing_slider.dart';
 
 class TimelineTab extends ConsumerStatefulWidget {
   const TimelineTab({
     super.key,
     required this.positionListenable,
     required this.onSeekToSeconds,
+    this.onPlayBlockRange,
   });
 
   final ValueListenable<double> positionListenable;
   final ValueChanged<double> onSeekToSeconds;
+  final void Function(double start, double end)? onPlayBlockRange;
 
   @override
   ConsumerState<TimelineTab> createState() => _TimelineTabState();
@@ -185,53 +188,23 @@ class _TimelineTabState extends ConsumerState<TimelineTab> {
         ),
         if (selectedBlock != null && selectedIdx != null) ...[
           const SizedBox(height: 8),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(10),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Selected Block #${selectedIdx + 1}: '
-                    '${selectedBlock.start.toStringAsFixed(2)}s → ${selectedBlock.end.toStringAsFixed(2)}s',
-                    style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceAround,
-                    children: [
-                      OutlinedButton(
-                        onPressed: () => notifier.updateBlockTiming(
-                          selectedIdx,
-                          selectedBlock.start - 0.15,
-                          selectedBlock.end,
-                        ),
-                        child: const Text('Start -0.15s'),
-                      ),
-                      OutlinedButton(
-                        onPressed: () => notifier.updateBlockTiming(
-                          selectedIdx,
-                          selectedBlock.start + 0.15,
-                          selectedBlock.end,
-                        ),
-                        child: const Text('Start +0.15s'),
-                      ),
-                      OutlinedButton(
-                        onPressed: () => notifier.updateBlockTiming(
-                          selectedIdx,
-                          selectedBlock.start,
-                          selectedBlock.end + 0.15,
-                        ),
-                        child: const Text('End +0.15s'),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
+          CaptionTimingSlider(
+            block: selectedBlock,
+            blockIndex: selectedIdx,
+            totalVideoDuration: totalDuration,
+            minBound:
+                selectedIdx > 0 ? state.blocks[selectedIdx - 1].end : 0.0,
+            maxBound: selectedIdx + 1 < state.blocks.length
+                ? state.blocks[selectedIdx + 1].start
+                : totalDuration,
+            onBeginChange: notifier.beginTimingAdjustment,
+            onTimingChanged: (newStart, newEnd, {required bool changedStart}) {
+              notifier.previewBlockTiming(selectedIdx, newStart, newEnd);
+              widget.onSeekToSeconds(changedStart ? newStart : newEnd);
+            },
+            onEndChange: notifier.commitTimingAdjustment,
+            onResetTiming: () => notifier.resetBlockTiming(selectedIdx),
+            onPlayBlockRange: widget.onPlayBlockRange,
           ),
         ],
         const SizedBox(height: 10),

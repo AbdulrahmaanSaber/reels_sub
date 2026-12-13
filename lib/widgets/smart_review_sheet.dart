@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:reels_sub/l10n/app_localizations.dart';
 import 'package:reels_sub/models/review_item.dart';
 import 'package:reels_sub/providers/editor_provider.dart';
+import 'package:reels_sub/services/caption_text_sanitizer.dart';
 
 Future<void> showSmartReviewSheet(
   BuildContext context, {
@@ -227,11 +228,19 @@ class _SmartReviewSheet extends ConsumerWidget {
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(l10n.isArabic ? 'تعديل الكلمة' : 'Edit Word'),
-        content: TextField(
-          controller: ctrl,
+        content: Directionality(
           textDirection: TextDirection.rtl,
-          autofocus: true,
-          decoration: const InputDecoration(border: OutlineInputBorder()),
+          child: TextField(
+            controller: ctrl,
+            textDirection: TextDirection.rtl,
+            textAlign: TextAlign.start,
+            autofocus: true,
+            style: arabicEditorFieldTextStyle.copyWith(
+              color: Theme.of(ctx).colorScheme.onSurface,
+            ),
+            inputFormatters: const [ArabicBidiSanitizingFormatter()],
+            decoration: const InputDecoration(border: OutlineInputBorder()),
+          ),
         ),
         actions: [
           TextButton(

@@ -109,8 +109,10 @@ void main() {
     );
     await _pumpFrames(tester);
 
-    // Quick Mode starts with 4 tabs
+    // Quick Mode starts with 4 tabs and no social safe-zone overlays
     expect(find.byType(Tab), findsNWidgets(4));
+    expect(find.textContaining('حدود المنصات'), findsNothing);
+    expect(find.textContaining('Safe Zone'), findsNothing);
 
     // Tap commercial template 'عروض الشارع والمحلات' in Templates tab
     expect(find.text('عروض الشارع والمحلات'), findsOneWidget);
@@ -161,6 +163,12 @@ void main() {
       container.read(editorProvider).videoFilter.preset,
       VideoFilterPreset.warmFresh,
     );
+
+    // Pro Overlays tab no longer shows removed social safe-zone selector
+    await tester.tap(find.text('الإضافات'));
+    await _pumpFrames(tester);
+    expect(find.text('حدود المنصات الآمنة'), findsNothing);
+    expect(find.text('إنستجرام ريلز'), findsNothing);
 
     await tester.pump(const Duration(seconds: 1));
   });

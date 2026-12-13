@@ -1,17 +1,23 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:reels_sub/l10n/app_localizations.dart';
 import 'package:reels_sub/models/caption_block.dart';
 import 'package:reels_sub/providers/editor_provider.dart';
+import 'package:reels_sub/services/caption_text_sanitizer.dart';
 import 'package:reels_sub/services/smart_highlight_service.dart';
+import 'package:reels_sub/widgets/caption_timing_slider.dart';
 
 class TextEditorTab extends ConsumerStatefulWidget {
   const TextEditorTab({
     super.key,
     required this.onSeekToSeconds,
+    this.onPlayBlockRange,
   });
 
   final ValueChanged<double> onSeekToSeconds;
+  final void Function(double start, double end)? onPlayBlockRange;
 
   @override
   ConsumerState<TextEditorTab> createState() => _TextEditorTabState();
@@ -19,6 +25,7 @@ class TextEditorTab extends ConsumerStatefulWidget {
 
 class _TextEditorTabState extends ConsumerState<TextEditorTab> {
   final Map<String, TextEditingController> _controllers = {};
+  final Map<String, FocusNode> _focusNodes = {};
   int _syncedBlocksVersion = -1;
 
   @override
@@ -27,16 +34,45 @@ class _TextEditorTabState extends ConsumerState<TextEditorTab> {
       c.dispose();
     }
     _controllers.clear();
+    for (final f in _focusNodes.values) {
+      f.dispose();
+    }
+    _focusNodes.clear();
     super.dispose();
+  }
+
+  FocusNode _ensureFocusNode(String blockId, int index, double startSeconds) {
+    final existing = _focusNodes[blockId];
+    if (existing != null) return existing;
+    final node = FocusNode();
+    node.addListener(() {
+      if (node.hasFocus && mounted) {
+        final curIdx =
+            ref.read(editorProvider).blocks.indexWhere((b) => b.id == blockId);
+        if (curIdx >= 0) {
+          ref.read(editorProvider.notifier).setActiveBlock(curIdx);
+          widget.onSeekToSeconds(
+            ref.read(editorProvider).blocks[curIdx].start,
+          );
+        }
+      }
+    });
+    _focusNodes[blockId] = node;
+    return node;
   }
 
   void _syncControllers(List<CaptionBlock> blocks, int version) {
     if (_syncedBlocksVersion != version) {
       final activeIds = blocks.map((b) => b.id).toSet();
-      final removed =
+      final removedCtrl =
           _controllers.keys.where((k) => !activeIds.contains(k)).toList();
-      for (final id in removed) {
+      for (final id in removedCtrl) {
         _controllers.remove(id)?.dispose();
+      }
+      final removedFocus =
+          _focusNodes.keys.where((k) => !activeIds.contains(k)).toList();
+      for (final id in removedFocus) {
+        _focusNodes.remove(id)?.dispose();
       }
       for (final block in blocks) {
         final existing = _controllers[block.id];
@@ -44,10 +80,19 @@ class _TextEditorTabState extends ConsumerState<TextEditorTab> {
         if (existing == null) {
           _controllers[block.id] = TextEditingController(text: expectedText);
         } else if (existing.text != expectedText) {
-          existing.value = TextEditingValue(
-            text: expectedText,
-            selection: TextSelection.collapsed(offset: expectedText.length),
-          );
+          final focus = _focusNodes[block.id];
+          final hasActiveComposing = (focus?.hasFocus ?? false) &&
+              existing.value.composing.isValid &&
+              !existing.value.composing.isCollapsed;
+          if (!hasActiveComposing) {
+            final prevBase = existing.selection.isValid
+                ? existing.selection.baseOffset.clamp(0, expectedText.length)
+                : expectedText.length;
+            existing.value = TextEditingValue(
+              text: expectedText,
+              selection: TextSelection.collapsed(offset: prevBase),
+            );
+          }
         }
       }
       _syncedBlocksVersion = version;
@@ -104,172 +149,223 @@ class _TextEditorTabState extends ConsumerState<TextEditorTab> {
       );
     }
 
-    return ListView.separated(
-      padding: const EdgeInsets.all(12),
-      itemCount: blocks.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 10),
-      itemBuilder: (context, index) {
-        final block = blocks[index];
-        final controller = _controllers[block.id]!;
-        final isActive = state.activeBlockIndex == index;
-        final cardColor = isActive
-            ? cs.primaryContainer.withValues(alpha: 0.25)
-            : cs.surfaceContainerHighest.withValues(alpha: 0.45);
+    final selectedIdx = (state.activeBlockIndex != null &&
+            state.activeBlockIndex! >= 0 &&
+            state.activeBlockIndex! < blocks.length)
+        ? state.activeBlockIndex!
+        : 0;
+    final selectedBlock = blocks[selectedIdx];
+    final totalDuration = math.max(
+      state.videoMetadata.durationSeconds,
+      blocks.last.end + 1.0,
+    );
 
-        return InkWell(
-          borderRadius: BorderRadius.circular(14),
-          onTap: () {
-            notifier.setActiveBlock(index);
-            widget.onSeekToSeconds(block.start);
-          },
-          child: Container(
-            padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
-            decoration: BoxDecoration(
-              color: cardColor,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(
-                color: isActive
-                    ? cs.primary
-                    : cs.outlineVariant.withValues(alpha: 0.45),
-                width: isActive ? 1.5 : 1.0,
-              ),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
+    return Column(
+      children: [
+        // Pinned dual-handle timing slider for the currently selected caption block
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+          child: CaptionTimingSlider(
+            block: selectedBlock,
+            blockIndex: selectedIdx,
+            totalVideoDuration: totalDuration,
+            minBound: selectedIdx > 0 ? blocks[selectedIdx - 1].end : 0.0,
+            maxBound: selectedIdx + 1 < blocks.length
+                ? blocks[selectedIdx + 1].start
+                : totalDuration,
+            onBeginChange: notifier.beginTimingAdjustment,
+            onTimingChanged: (newStart, newEnd, {required bool changedStart}) {
+              notifier.previewBlockTiming(selectedIdx, newStart, newEnd);
+              widget.onSeekToSeconds(changedStart ? newStart : newEnd);
+            },
+            onEndChange: notifier.commitTimingAdjustment,
+            onResetTiming: () => notifier.resetBlockTiming(selectedIdx),
+            onPlayBlockRange: widget.onPlayBlockRange,
+          ),
+        ),
+        Expanded(
+          child: ListView.separated(
+            padding: const EdgeInsets.fromLTRB(12, 6, 12, 12),
+            itemCount: blocks.length,
+            separatorBuilder: (_, _) => const SizedBox(height: 10),
+            itemBuilder: (context, index) {
+              final block = blocks[index];
+              final controller = _controllers[block.id]!;
+              final focusNode = _ensureFocusNode(block.id, index, block.start);
+              final isActive = selectedIdx == index;
+              final cardColor = isActive
+                  ? cs.primaryContainer.withValues(alpha: 0.25)
+                  : cs.surfaceContainerHighest.withValues(alpha: 0.45);
+
+              return Container(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+                decoration: BoxDecoration(
+                  color: cardColor,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: isActive
+                        ? cs.primary
+                        : cs.outlineVariant.withValues(alpha: 0.45),
+                    width: isActive ? 1.5 : 1.0,
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 3,
+                    // Tappable header selects the caption block without stealing TextField taps
+                    InkWell(
+                      borderRadius: BorderRadius.circular(8),
+                      onTap: () {
+                        notifier.setActiveBlock(index);
+                        widget.onSeekToSeconds(block.start);
+                      },
+                      child: Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: cs.surface.withValues(alpha: 0.7),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              '#${index + 1}  ${_formatSec(block.start)} → ${_formatSec(block.end)}',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                                color: cs.onSurface.withValues(alpha: 0.78),
+                              ),
+                            ),
+                          ),
+                          const Spacer(),
+                          IconButton(
+                            tooltip: l10n.isArabic
+                                ? 'تقسيم عند المؤشر'
+                                : 'Split at cursor',
+                            visualDensity: VisualDensity.compact,
+                            icon: const Icon(Icons.content_cut, size: 18),
+                            onPressed: block.words.length < 2
+                                ? null
+                                : () {
+                                    final cursor = controller.selection.isValid
+                                        ? controller.selection.baseOffset
+                                        : controller.text.length ~/ 2;
+                                    notifier.splitBlock(index, cursor);
+                                  },
+                          ),
+                          IconButton(
+                            tooltip: l10n.isArabic
+                                ? 'دمج مع التالي'
+                                : 'Merge with next',
+                            visualDensity: VisualDensity.compact,
+                            icon: const Icon(Icons.merge_type, size: 19),
+                            onPressed: index >= blocks.length - 1
+                                ? null
+                                : () => notifier.mergeBlockWithNext(index),
+                          ),
+                          IconButton(
+                            tooltip: l10n.isArabic
+                                ? 'تمييز السطر'
+                                : 'Highlight block',
+                            visualDensity: VisualDensity.compact,
+                            icon: Icon(
+                              Icons.auto_awesome,
+                              size: 18,
+                              color: block.isHighlighted
+                                  ? Color(state.style.highlightColorArgb)
+                                  : cs.onSurface.withValues(alpha: 0.55),
+                            ),
+                            onPressed: () =>
+                                notifier.toggleBlockHighlight(index),
+                          ),
+                        ],
                       ),
-                      decoration: BoxDecoration(
-                        color: cs.surface.withValues(alpha: 0.7),
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: Text(
-                        '${_formatSec(block.start)} → ${_formatSec(block.end)}',
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                          color: cs.onSurface.withValues(alpha: 0.78),
+                    ),
+                    const SizedBox(height: 6),
+                    Directionality(
+                      textDirection: TextDirection.rtl,
+                      child: TextField(
+                        controller: controller,
+                        focusNode: focusNode,
+                        textDirection: TextDirection.rtl,
+                        textAlign: TextAlign.start,
+                        keyboardType: TextInputType.multiline,
+                        textInputAction: TextInputAction.newline,
+                        maxLines: null,
+                        style: arabicEditorFieldTextStyle.copyWith(
+                          color: cs.onSurface,
                         ),
+                        inputFormatters: const [
+                          ArabicBidiSanitizingFormatter(),
+                        ],
+                        decoration: InputDecoration(
+                          isDense: true,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 8,
+                          ),
+                          filled: true,
+                          fillColor: cs.surface,
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10),
+                            borderSide: BorderSide(
+                              color: cs.outlineVariant.withValues(alpha: 0.5),
+                            ),
+                          ),
+                          hintText: l10n.isArabic
+                              ? 'اضغط Enter للنزول لسطر جديد...'
+                              : 'Press Enter to split line...',
+                        ),
+                        onChanged: (value) {
+                          notifier.updateBlockText(index, value);
+                        },
                       ),
                     ),
-                    const Spacer(),
-                    IconButton(
-                      tooltip: l10n.isArabic ? 'تقسيم عند المؤشر' : 'Split at cursor',
-                      visualDensity: VisualDensity.compact,
-                      icon: const Icon(Icons.content_cut, size: 18),
-                      onPressed: block.words.length < 2
-                          ? null
-                          : () {
-                              final cursor = controller.selection.isValid
-                                  ? controller.selection.baseOffset
-                                  : controller.text.length ~/ 2;
-                              notifier.splitBlock(index, cursor);
-                            },
-                    ),
-                    IconButton(
-                      tooltip: l10n.isArabic ? 'دمج مع التالي' : 'Merge with next',
-                      visualDensity: VisualDensity.compact,
-                      icon: const Icon(Icons.merge_type, size: 19),
-                      onPressed: index >= blocks.length - 1
-                          ? null
-                          : () => notifier.mergeBlockWithNext(index),
-                    ),
-                    IconButton(
-                      tooltip: l10n.isArabic ? 'تمييز السطر' : 'Highlight block',
-                      visualDensity: VisualDensity.compact,
-                      icon: Icon(
-                        Icons.auto_awesome,
-                        size: 18,
-                        color: block.isHighlighted
-                            ? Color(state.style.highlightColorArgb)
-                            : cs.onSurface.withValues(alpha: 0.55),
+                    if (block.words.isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 5,
+                        runSpacing: 4,
+                        textDirection: TextDirection.rtl,
+                        children: [
+                          for (var wIdx = 0; wIdx < block.words.length; wIdx++)
+                            _WordHighlightChip(
+                              word: block.words[wIdx].text,
+                              isHighlighted:
+                                  SmartHighlightService.shouldHighlightWord(
+                                block.words[wIdx],
+                                nextWord: wIdx + 1 < block.words.length
+                                    ? block.words[wIdx + 1].text
+                                    : null,
+                                level: state.style.emphasisLevel,
+                                blockHighlighted: block.isHighlighted,
+                              ),
+                              overrideState:
+                                  block.words[wIdx].highlightOverride,
+                              highlightColor:
+                                  Color(state.style.highlightColorArgb),
+                              onTap: () {
+                                widget.onSeekToSeconds(block.words[wIdx].start);
+                                notifier.toggleWordHighlight(
+                                  index,
+                                  block.words[wIdx].index,
+                                );
+                              },
+                            ),
+                        ],
                       ),
-                      onPressed: () => notifier.toggleBlockHighlight(index),
-                    ),
+                    ],
                   ],
                 ),
-                const SizedBox(height: 6),
-                TextField(
-                  controller: controller,
-                  textDirection: TextDirection.rtl,
-                  textAlign: TextAlign.right,
-                  keyboardType: TextInputType.multiline,
-                  textInputAction: TextInputAction.newline,
-                  maxLines: null,
-                  style: TextStyle(
-                    fontFamily: state.style.font.fontFamily,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                    height: 1.4,
-                    color: cs.onSurface,
-                  ),
-                  decoration: InputDecoration(
-                    isDense: true,
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 8,
-                    ),
-                    filled: true,
-                    fillColor: cs.surface,
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(10),
-                      borderSide: BorderSide(
-                        color: cs.outlineVariant.withValues(alpha: 0.5),
-                      ),
-                    ),
-                    hintText: l10n.isArabic
-                        ? 'اضغط Enter للنزول لسطر جديد...'
-                        : 'Press Enter to split line...',
-                  ),
-                  onTap: () {
-                    notifier.setActiveBlock(index);
-                    widget.onSeekToSeconds(block.start);
-                  },
-                  onChanged: (value) {
-                    notifier.updateBlockText(index, value);
-                  },
-                ),
-                if (block.words.isNotEmpty) ...[
-                  const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 5,
-                    runSpacing: 4,
-                    textDirection: TextDirection.rtl,
-                    children: [
-                      for (var wIdx = 0; wIdx < block.words.length; wIdx++)
-                        _WordHighlightChip(
-                          word: block.words[wIdx].text,
-                          isHighlighted: SmartHighlightService.shouldHighlightWord(
-                            block.words[wIdx],
-                            nextWord: wIdx + 1 < block.words.length
-                                ? block.words[wIdx + 1].text
-                                : null,
-                            level: state.style.emphasisLevel,
-                            blockHighlighted: block.isHighlighted,
-                          ),
-                          overrideState: block.words[wIdx].highlightOverride,
-                          highlightColor: Color(state.style.highlightColorArgb),
-                          onTap: () {
-                            widget.onSeekToSeconds(block.words[wIdx].start);
-                            notifier.toggleWordHighlight(
-                              index,
-                              block.words[wIdx].index,
-                            );
-                          },
-                        ),
-                    ],
-                  ),
-                ],
-              ],
-            ),
+              );
+            },
           ),
-        );
-      },
+        ),
+      ],
     );
   }
 

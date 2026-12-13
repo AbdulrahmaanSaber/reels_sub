@@ -15,7 +15,6 @@ import 'package:reels_sub/models/offline_whisper_model.dart';
 import 'package:reels_sub/models/overlay_layer.dart';
 import 'package:reels_sub/models/reel_project.dart';
 import 'package:reels_sub/models/review_item.dart';
-import 'package:reels_sub/models/safe_zone_config.dart';
 import 'package:reels_sub/models/subtitle_style_config.dart';
 import 'package:reels_sub/models/transcription_report.dart';
 import 'package:reels_sub/models/video_filter_config.dart';
@@ -103,7 +102,6 @@ class EditorState {
     this.brandKitId,
     this.selectedCommercialTemplateId,
     this.exportConfig = const ExportConfig(),
-    this.safeZonePlatform = SafeZonePlatform.none,
     this.reviewItems = const [],
     this.silenceSuggestions = const [],
     this.isScanningSilences = false,
@@ -147,7 +145,6 @@ class EditorState {
   final String? brandKitId;
   final String? selectedCommercialTemplateId;
   final ExportConfig exportConfig;
-  final SafeZonePlatform safeZonePlatform;
   final List<ReviewItem> reviewItems;
   final List<SilenceSegment> silenceSuggestions;
   final bool isScanningSilences;
@@ -214,7 +211,6 @@ class EditorState {
         style: style,
         videoFilter: videoFilter,
         overlays: overlays,
-        safeZonePlatform: safeZonePlatform,
         selectedCommercialTemplateId: selectedCommercialTemplateId,
       );
 
@@ -238,7 +234,6 @@ class EditorState {
       brandKitId: brandKitId,
       selectedCommercialTemplateId: selectedCommercialTemplateId,
       exportConfig: exportConfig,
-      safeZonePlatform: safeZonePlatform,
       lastExportedPath: exportedVideoPath,
       exportCount: exportCount,
       createdAtMs: projectCreatedAtMs > 0 ? projectCreatedAtMs : stamp,
@@ -266,7 +261,6 @@ class EditorState {
     String? selectedCommercialTemplateId,
     bool clearCommercialTemplateId = false,
     ExportConfig? exportConfig,
-    SafeZonePlatform? safeZonePlatform,
     List<ReviewItem>? reviewItems,
     List<SilenceSegment>? silenceSuggestions,
     bool? isScanningSilences,
@@ -320,7 +314,6 @@ class EditorState {
           ? null
           : (selectedCommercialTemplateId ?? this.selectedCommercialTemplateId),
       exportConfig: exportConfig ?? this.exportConfig,
-      safeZonePlatform: safeZonePlatform ?? this.safeZonePlatform,
       reviewItems: reviewItems ?? this.reviewItems,
       silenceSuggestions: silenceSuggestions ?? this.silenceSuggestions,
       isScanningSilences: isScanningSilences ?? this.isScanningSilences,
@@ -374,6 +367,8 @@ class EditorNotifier extends Notifier<EditorState> {
   Timer? _elapsedTimer;
   Timer? _autoSaveTimer;
   bool _cancelOfflineRequested = false;
+  int? _lastTextUndoBlockIndex;
+  DateTime? _lastTextUndoAt;
 
   @override
   EditorState build() {
@@ -504,7 +499,6 @@ class EditorNotifier extends Notifier<EditorState> {
       style: prev.style,
       videoFilter: prev.videoFilter,
       overlays: prev.overlays,
-      safeZonePlatform: prev.safeZonePlatform,
       selectedCommercialTemplateId: prev.selectedCommercialTemplateId,
       clearCommercialTemplateId: prev.selectedCommercialTemplateId == null,
       blocksVersion: state.blocksVersion + 1,
@@ -522,7 +516,6 @@ class EditorNotifier extends Notifier<EditorState> {
       style: next.style,
       videoFilter: next.videoFilter,
       overlays: next.overlays,
-      safeZonePlatform: next.safeZonePlatform,
       selectedCommercialTemplateId: next.selectedCommercialTemplateId,
       clearCommercialTemplateId: next.selectedCommercialTemplateId == null,
       blocksVersion: state.blocksVersion + 1,
@@ -703,7 +696,6 @@ class EditorNotifier extends Notifier<EditorState> {
       selectedCommercialTemplateId: project.selectedCommercialTemplateId,
       clearCommercialTemplateId: project.selectedCommercialTemplateId == null,
       exportConfig: project.exportConfig,
-      safeZonePlatform: project.safeZonePlatform,
       reviewItems: review,
       silenceSuggestions: const [],
       transcriptionStage: project.blocks.isNotEmpty
@@ -1420,7 +1412,6 @@ class EditorNotifier extends Notifier<EditorState> {
     state = state.copyWith(
       style: nextStyle,
       videoFilter: template.videoFilter,
-      safeZonePlatform: template.recommendedSafeZone,
       selectedCommercialTemplateId: template.id,
       overlays: nextOverlays,
     );
@@ -1489,23 +1480,6 @@ class EditorNotifier extends Notifier<EditorState> {
   void updateVideoFilter(VideoFilterConfig filter, {bool recordHistory = true}) {
     if (recordHistory) _recordUndoSnapshot();
     state = state.copyWith(videoFilter: filter);
-    _scheduleAutoSave();
-  }
-
-  void updateSafeZonePlatform(SafeZonePlatform platform) {
-    _recordUndoSnapshot();
-    var nextStyle = state.style;
-    if (platform != SafeZonePlatform.none && state.videoMetadata.isVertical) {
-      final minSafeMarginV =
-          SafeZoneMargins.forPlatform(platform).recommendedMarginV();
-      if (nextStyle.marginV < minSafeMarginV) {
-        nextStyle = nextStyle.copyWith(marginV: minSafeMarginV);
-      }
-    }
-    state = state.copyWith(
-      safeZonePlatform: platform,
-      style: nextStyle,
-    );
     _scheduleAutoSave();
   }
 
@@ -1698,7 +1672,15 @@ class EditorNotifier extends Notifier<EditorState> {
 
   void updateBlockText(int blockIndex, String editedText) {
     if (blockIndex < 0 || blockIndex >= state.blocks.length) return;
-    _recordUndoSnapshot();
+    final now = DateTime.now();
+    final shouldRecordSnapshot = _lastTextUndoBlockIndex != blockIndex ||
+        _lastTextUndoAt == null ||
+        now.difference(_lastTextUndoAt!).inMilliseconds > 800;
+    if (shouldRecordSnapshot) {
+      _recordUndoSnapshot();
+      _lastTextUndoBlockIndex = blockIndex;
+    }
+    _lastTextUndoAt = now;
     final updatedBlock = CaptionEditorLogic.updateBlockFromEditableText(
       state.blocks[blockIndex],
       editedText,
@@ -1792,6 +1774,39 @@ class EditorNotifier extends Notifier<EditorState> {
       blockIndex,
       newStart,
       newEnd,
+      videoDurationSeconds: state.videoMetadata.durationSeconds,
+    );
+    state = state.copyWith(
+      blocks: updated,
+      blocksVersion: state.blocksVersion + 1,
+    );
+    _scheduleAutoSave();
+  }
+
+  void beginTimingAdjustment() {
+    _recordUndoSnapshot();
+  }
+
+  void previewBlockTiming(int blockIndex, double newStart, double newEnd) {
+    final updated = CaptionEditorLogic.updateBlockTiming(
+      state.blocks,
+      blockIndex,
+      newStart,
+      newEnd,
+      videoDurationSeconds: state.videoMetadata.durationSeconds,
+    );
+    state = state.copyWith(blocks: updated);
+  }
+
+  void commitTimingAdjustment() {
+    _scheduleAutoSave();
+  }
+
+  void resetBlockTiming(int blockIndex) {
+    _recordUndoSnapshot();
+    final updated = CaptionEditorLogic.resetBlockTiming(
+      state.blocks,
+      blockIndex,
       videoDurationSeconds: state.videoMetadata.durationSeconds,
     );
     state = state.copyWith(

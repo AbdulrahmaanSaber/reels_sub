@@ -9,7 +9,6 @@ import 'package:reels_sub/models/overlay_layer.dart';
 import 'package:reels_sub/models/personal_dictionary.dart';
 import 'package:reels_sub/models/reel_project.dart';
 import 'package:reels_sub/models/review_item.dart';
-import 'package:reels_sub/models/safe_zone_config.dart';
 import 'package:reels_sub/models/subtitle_style_config.dart';
 import 'package:reels_sub/models/video_filter_config.dart';
 import 'package:reels_sub/models/word_token.dart';
@@ -113,6 +112,12 @@ void main() {
       await storage.deleteProject('p2');
       final afterDelete = await storage.listProjects();
       expect(afterDelete.map((p) => p.id).toSet(), {'p1', dup.id});
+
+      // Legacy project JSON containing removed safeZonePlatform deserializes safely.
+      final legacyJson = p1.toJson()..['safeZonePlatform'] = 'instagramReels';
+      final migratedLegacy = ReelProject.fromJson(legacyJson);
+      expect(migratedLegacy.id, 'p1');
+      expect(migratedLegacy.name, 'عروض الجمعة');
     });
   });
 
@@ -124,28 +129,24 @@ void main() {
         style: SubtitleStyleConfig(fontSize: 80),
         videoFilter: VideoFilterConfig(),
         overlays: [],
-        safeZonePlatform: SafeZonePlatform.none,
       );
       const s2 = EditorSnapshot(
         blocks: [],
         style: SubtitleStyleConfig(fontSize: 90),
         videoFilter: VideoFilterConfig(),
         overlays: [],
-        safeZonePlatform: SafeZonePlatform.none,
       );
       const s3 = EditorSnapshot(
         blocks: [],
         style: SubtitleStyleConfig(fontSize: 100),
         videoFilter: VideoFilterConfig(),
         overlays: [],
-        safeZonePlatform: SafeZonePlatform.none,
       );
       const current = EditorSnapshot(
         blocks: [],
         style: SubtitleStyleConfig(fontSize: 110),
         videoFilter: VideoFilterConfig(),
         overlays: [],
-        safeZonePlatform: SafeZonePlatform.none,
       );
 
       history.pushUndo(s1);

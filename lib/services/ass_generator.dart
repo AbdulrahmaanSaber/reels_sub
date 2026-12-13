@@ -195,6 +195,7 @@ class AssGenerator {
       isActiveWordMode: style.templateType == TemplateType.karaokeHighlight ||
           style.templateType == TemplateType.boxHighlight ||
           style.templateType == TemplateType.focusFade,
+      isFocusFade: style.templateType == TemplateType.focusFade,
     );
     final highlightFontSize = (style.fontSize *
             CanonicalRenderSpec.activeScaleForEmphasis(
@@ -241,6 +242,11 @@ class AssGenerator {
       'MarginL, MarginR, MarginV, Encoding',
     );
 
+    // CRITICAL FOR ARABIC RTL IN libass 0.17.5+:
+    // Emit Encoding = -1 (FRIBIDI_PAR_ON) instead of 1 (FRIBIDI_PAR_LTR) so
+    // libass enables WHOLE_TEXT_LAYOUT_IMPLICIT and keeps all inline color,
+    // alpha, and size runs inside ONE unified RTL FriBidi paragraph instead of
+    // breaking into separate LTR-ordered runs per word!
     if (style.templateType == TemplateType.boxHighlight) {
       final boxPad = (style.outlineThickness < 10.0
               ? 10.0
@@ -249,23 +255,23 @@ class AssGenerator {
       buf.writeln(
         'Style: Default,${style.font.fontFamily},$baseFontSize,$primaryAss,'
         '$primaryAss,$boxAss,$boxAss,-1,0,0,0,100,100,0,0,3,'
-        '$boxPad,0.0,$assAlignment,45,45,$marginV,1',
+        '$boxPad,0.0,$assAlignment,45,45,$marginV,-1',
       );
       buf.writeln(
         'Style: Highlight,${style.font.fontFamily},$highlightFontSize,'
         '$highlightAss,$highlightAss,$boxAss,$boxAss,-1,0,0,0,100,100,0,'
-        '0,3,$boxPad,0.0,$assAlignment,45,45,$marginV,1',
+        '0,3,$boxPad,0.0,$assAlignment,45,45,$marginV,-1',
       );
     } else {
       buf.writeln(
         'Style: Default,${style.font.fontFamily},$baseFontSize,$primaryAss,'
         '$primaryAss,$outlineAss,&H90000000,-1,0,0,0,100,100,0,0,1,'
-        '$baseOutline,$baseShadow,$assAlignment,45,45,$marginV,1',
+        '$baseOutline,$baseShadow,$assAlignment,45,45,$marginV,-1',
       );
       buf.writeln(
         'Style: Highlight,${style.font.fontFamily},$highlightFontSize,'
         '$highlightAss,$highlightAss,$outlineAss,&HA0000000,-1,0,0,0,100,100,0,'
-        '0,1,$highlightOutline,$highlightShadow,$assAlignment,45,45,$marginV,1',
+        '0,1,$highlightOutline,$highlightShadow,$assAlignment,45,45,$marginV,-1',
       );
     }
 
@@ -279,11 +285,11 @@ class AssGenerator {
     if (hasTextOverlays) {
       buf.writeln(
         'Style: OverlayText,Cairo,52,&H00FFFFFF,&H00FFFFFF,&H00000000,&H90000000,'
-        '-1,0,0,0,100,100,0,0,1,5.0,3.0,5,40,40,40,1',
+        '-1,0,0,0,100,100,0,0,1,5.0,3.0,5,40,40,40,-1',
       );
       buf.writeln(
         'Style: OverlayBox,Cairo,42,&H00FFFFFF,&H00FFFFFF,&HE0000000,&HE0000000,'
-        '-1,0,0,0,100,100,0,0,3,12.0,0.0,5,40,40,40,1',
+        '-1,0,0,0,100,100,0,0,3,12.0,0.0,5,40,40,40,-1',
       );
     }
     buf.writeln('');
@@ -494,15 +500,12 @@ class AssGenerator {
     required int highlightFontSize,
   }) {
     final words = block.words;
+    final events = CanonicalRenderSpec.buildActiveWordEvents(block);
     final styleName = block.isHighlighted ? 'Highlight' : 'Default';
 
-    for (var i = 0; i < words.length; i++) {
-      final start = words[i].start;
-      final end = (i + 1 < words.length)
-          ? (words[i + 1].start > start ? words[i + 1].start : words[i].end)
-          : (words[i].end > start ? words[i].end : start + 0.15);
-
-      final visibleWords = words.sublist(0, i + 1);
+    for (var i = 0; i < events.length; i++) {
+      final ev = events[i];
+      final visibleWords = words.sublist(0, ev.activeWordPos + 1);
       final formattedText = _formatWordsWithLines(
         visibleWords,
         blockHighlighted: block.isHighlighted,
@@ -534,7 +537,7 @@ class AssGenerator {
             );
 
       buf.writeln(
-        'Dialogue: 0,${formatAssTimestamp(start)},${formatAssTimestamp(end)},'
+        'Dialogue: 0,${formatAssTimestamp(ev.start)},${formatAssTimestamp(ev.end)},'
         '$styleName,,0,0,0,,$animPrefix$formattedText',
       );
     }
@@ -558,21 +561,14 @@ class AssGenerator {
     required bool dimInactive,
   }) {
     final words = block.words;
+    final events = CanonicalRenderSpec.buildActiveWordEvents(block);
     const styleName = 'Default';
 
-    for (var activeIdx = 0; activeIdx < words.length; activeIdx++) {
-      final start = words[activeIdx].start;
-      final end = (activeIdx + 1 < words.length)
-          ? (words[activeIdx + 1].start > start
-              ? words[activeIdx + 1].start
-              : words[activeIdx].end)
-          : (words[activeIdx].end > start
-              ? words[activeIdx].end
-              : start + 0.15);
-
+    for (var i = 0; i < events.length; i++) {
+      final ev = events[i];
       final formattedText = _formatActiveWordLines(
         words,
-        activeIndex: activeIdx,
+        activeIndex: ev.activeWordPos,
         numeralStyle: style.numeralStyle,
         primaryAss: dimInactive ? inactiveAss : primaryAss,
         highlightAss: highlightAss,
@@ -582,7 +578,7 @@ class AssGenerator {
         dimInactive: dimInactive,
       );
 
-      final animPrefix = activeIdx == 0
+      final animPrefix = i == 0
           ? animationTag(
               style.animation,
               highlighted: block.isHighlighted,
@@ -602,7 +598,7 @@ class AssGenerator {
             );
 
       buf.writeln(
-        'Dialogue: 0,${formatAssTimestamp(start)},${formatAssTimestamp(end)},'
+        'Dialogue: 0,${formatAssTimestamp(ev.start)},${formatAssTimestamp(ev.end)},'
         '$styleName,,0,0,0,,$animPrefix$formattedText',
       );
     }
@@ -768,7 +764,7 @@ class AssGenerator {
       }).join(' ');
 
       if (hasArabic && startsWithLatin) {
-        return '\u2067$renderedWords\u2069';
+        return '\u200F\u2067$renderedWords\u2069';
       }
       return (hasArabic || startsWithDigit)
           ? '\u200F$renderedWords'
@@ -823,13 +819,13 @@ class AssGenerator {
       }).join(' ');
 
       final wrappedWords = (hasArabic && startsWithLatin)
-          ? '\u2067$renderedWords\u2069'
+          ? '\u200F\u2067$renderedWords\u2069'
           : ((hasArabic || startsWithDigit)
               ? '\u200F$renderedWords'
               : renderedWords);
 
       return dimInactive
-          ? '{\\alpha&H$inactiveAlphaHex&\\c$primaryAss}$wrappedWords'
+          ? '{\\alpha&H$inactiveAlphaHex&\\c$primaryAss\\fs$baseFontSize}$wrappedWords'
           : wrappedWords;
     }).toList();
 
@@ -837,17 +833,18 @@ class AssGenerator {
   }
 
   /// Applies safe RTL directional framing. When an Arabic line starts with Latin
-  /// ASCII letters (e.g., `POV: لما...`), wraps with Unicode RLI+LRI isolates
-  /// (`\u2067\u2066...\u2069...\u2069`) rather than raw RLM (`\u200F`) so
-  /// libass/HarfBuzz does not corrupt leading Latin glyphs.
+  /// ASCII letters (e.g., `POV: لما...`), prepends RLM (`\u200F`) so UBA P2
+  /// under `FRIBIDI_PAR_ON` resolves paragraph base direction as RTL, while
+  /// wrapping the leading Latin run with LRI (`\u2066...\u2069`) inside RLI (`\u2067...\u2069`)
+  /// so punctuation like `:` stays attached to `POV:` cleanly.
   static String _applyRtlHintIfArabic(String text) {
     if (_arabicCharRegex.hasMatch(text)) {
       final m = _leadingLatinRunRegex.firstMatch(text);
       if (m != null) {
-        return '\u2067\u2066${m.group(1)}\u2069${m.group(2)}${m.group(3)}\u2069';
+        return '\u200F\u2067\u2066${m.group(1)}\u2069${m.group(2)}${m.group(3)}\u2069';
       }
       if (_latinStartRegex.hasMatch(text)) {
-        return '\u2067\u2066$text\u2069\u2069';
+        return '\u200F\u2067\u2066$text\u2069\u2069';
       }
       return '\u200F$text';
     }
