@@ -5,7 +5,6 @@ import 'package:reels_sub/models/subtitle_style_config.dart';
 import 'package:reels_sub/models/word_token.dart';
 import 'package:reels_sub/services/ass_generator.dart';
 import 'package:reels_sub/services/caption_editor_logic.dart';
-import 'package:reels_sub/services/egyptian_normalizer.dart';
 
 CaptionBlock _makeBlock(
   String id,

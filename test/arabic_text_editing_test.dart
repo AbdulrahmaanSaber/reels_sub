@@ -7,6 +7,7 @@ import 'package:reels_sub/models/caption_block.dart';
 import 'package:reels_sub/models/subtitle_style_config.dart';
 import 'package:reels_sub/models/word_token.dart';
 import 'package:reels_sub/providers/editor_provider.dart';
+import 'package:reels_sub/providers/projects_provider.dart';
 import 'package:reels_sub/services/caption_editor_logic.dart';
 import 'package:reels_sub/services/caption_text_sanitizer.dart';
 import 'package:reels_sub/services/stt_service.dart';
@@ -107,7 +108,7 @@ void main() {
 
       // Simulate loading a caption list starting with display font Lalezar + mixed RTL strings
       final notifier = container.read(editorProvider.notifier);
-      notifier.applyPreset(SubtitleStylePreset.orangeStickerPop);
+      notifier.applyCaptionPreset(SubtitleStylePreset.orangeStickerPop);
       notifier.importSrtContent('''
 1
 00:00:00,000 --> 00:00:03,000

@@ -7,6 +7,7 @@ import 'package:reels_sub/models/caption_block.dart';
 import 'package:reels_sub/models/reel_project.dart';
 import 'package:reels_sub/models/word_token.dart';
 import 'package:reels_sub/providers/editor_provider.dart';
+import 'package:reels_sub/providers/projects_provider.dart';
 import 'package:reels_sub/services/caption_editor_logic.dart';
 import 'package:reels_sub/theme/app_theme.dart';
 import 'package:reels_sub/widgets/caption_timing_slider.dart';
