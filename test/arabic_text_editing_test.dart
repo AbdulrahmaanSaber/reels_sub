@@ -110,7 +110,10 @@ void main() {
       final notifier = container.read(editorProvider.notifier);
       notifier.applyCaptionPreset(SubtitleStylePreset.orangeStickerPop);
       notifier.updateStyle(
-        container.read(editorProvider).style.copyWith(maxWordsPerBlock: 6),
+        container.read(editorProvider).style.copyWith(
+              maxWordsPerBlock: 6,
+              groupingMode: GroupingMode.fixedWords,
+            ),
         recordHistory: false,
       );
       notifier.importSrtContent('''
