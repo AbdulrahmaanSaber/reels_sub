@@ -318,8 +318,8 @@ void main() {
         if (m == 'gemini-3.5-flash-lite') {
           return _okGeminiResponse([
             {'i': 0, 'w': 'كيلو'},
-            {'i': 0, 'w': 'البانيه'}, // duplicate index
-            {'i': 2, 'w': '150'},
+            {'i': 0, 'w': 'البانيه'}, // repeated duplicate indices + low coverage
+            {'i': 0, 'w': '150'},
             {'i': 3, 'w': 'جنيه'},
           ]);
         }

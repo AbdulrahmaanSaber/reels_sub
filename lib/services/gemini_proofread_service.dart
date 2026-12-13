@@ -1341,6 +1341,7 @@ Rules:
     final tokenByIndex = <int, WordToken>{for (final t in original) t.index: t};
     final correctedByIndex = <int, String>{};
     var outOfRangeCount = 0;
+    var duplicateCount = 0;
 
     for (final item in decoded) {
       if (item is! Map) {
@@ -1366,7 +1367,10 @@ Rules:
         continue;
       }
       if (correctedByIndex.containsKey(idx)) {
-        return (tokens: null, failureReason: 'duplicate word index ($idx)');
+        duplicateCount++;
+        if (duplicateCount > 1) {
+          return (tokens: null, failureReason: 'duplicate word index ($idx)');
+        }
       }
       final trimmed = rawWord.replaceAll('_', ' ').trim();
       if (trimmed.isEmpty) {
