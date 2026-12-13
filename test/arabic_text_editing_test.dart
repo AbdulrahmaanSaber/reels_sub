@@ -109,9 +109,13 @@ void main() {
       // Simulate loading a caption list starting with display font Lalezar + mixed RTL strings
       final notifier = container.read(editorProvider.notifier);
       notifier.applyCaptionPreset(SubtitleStylePreset.orangeStickerPop);
+      notifier.updateStyle(
+        container.read(editorProvider).style.copyWith(maxWordsPerBlock: 6),
+        recordHistory: false,
+      );
       notifier.importSrtContent('''
 1
-00:00:00,000 --> 00:00:03,000
+00:00:00,000 --> 00:00:02,200
 عروض النهارده على كيلو البانيه
 
 2

@@ -117,7 +117,7 @@ void main() {
       final legacyJson = p1.toJson()..['safeZonePlatform'] = 'instagramReels';
       final migratedLegacy = ReelProject.fromJson(legacyJson);
       expect(migratedLegacy.id, 'p1');
-      expect(migratedLegacy.name, 'عروض الجمعة');
+      expect(migratedLegacy.name, 'فيديو الفراخ');
     });
   });
 

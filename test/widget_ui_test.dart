@@ -165,7 +165,7 @@ void main() {
     );
 
     // Pro Overlays tab no longer shows removed social safe-zone selector
-    await tester.tap(find.text('الإضافات'));
+    await tester.tap(find.text('النصوص واللوجو'));
     await _pumpFrames(tester);
     expect(find.text('حدود المنصات الآمنة'), findsNothing);
     expect(find.text('إنستجرام ريلز'), findsNothing);

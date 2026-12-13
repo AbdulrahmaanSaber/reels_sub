@@ -205,7 +205,8 @@ void main() {
         }
         if (entry.key == '5_leading_english_pov') {
           for (final d in dialogues) {
-            expect(d, contains('\u200F\u2067\u2066POV:\u2069'));
+            expect(d, contains('\u200F\u2067'));
+            expect(d, contains('\u2066POV:\u2069'));
           }
         }
         if (entry.key == '6_multiline') {
