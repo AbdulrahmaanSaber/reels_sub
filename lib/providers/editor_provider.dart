@@ -11,6 +11,7 @@ import 'package:reels_sub/models/brand_kit.dart';
 import 'package:reels_sub/models/caption_block.dart';
 import 'package:reels_sub/models/commercial_template.dart';
 import 'package:reels_sub/models/export_config.dart';
+import 'package:reels_sub/models/gemini_fallback_models.dart';
 import 'package:reels_sub/models/offline_whisper_model.dart';
 import 'package:reels_sub/models/overlay_layer.dart';
 import 'package:reels_sub/models/reel_project.dart';
@@ -108,6 +109,8 @@ class EditorState {
     this.transcriptionStage = TranscriptionStage.idle,
     this.stageError,
     this.transcriptionProgress,
+    this.transcriptionStatusNoteEn,
+    this.transcriptionStatusNoteAr,
     this.transcriptionElapsedSec = 0,
     this.transcriptionReport,
     this.isPreview5sResult = false,
@@ -151,6 +154,8 @@ class EditorState {
   final TranscriptionStage transcriptionStage;
   final String? stageError;
   final double? transcriptionProgress;
+  final String? transcriptionStatusNoteEn;
+  final String? transcriptionStatusNoteAr;
   final int transcriptionElapsedSec;
   final TranscriptionReport? transcriptionReport;
   final bool isPreview5sResult;
@@ -269,6 +274,9 @@ class EditorState {
     bool clearStageError = false,
     double? transcriptionProgress,
     bool clearTranscriptionProgress = false,
+    String? transcriptionStatusNoteEn,
+    String? transcriptionStatusNoteAr,
+    bool clearTranscriptionStatusNote = false,
     int? transcriptionElapsedSec,
     TranscriptionReport? transcriptionReport,
     bool clearTranscriptionReport = false,
@@ -322,6 +330,12 @@ class EditorState {
       transcriptionProgress: clearTranscriptionProgress
           ? null
           : (transcriptionProgress ?? this.transcriptionProgress),
+      transcriptionStatusNoteEn: clearTranscriptionStatusNote
+          ? null
+          : (transcriptionStatusNoteEn ?? this.transcriptionStatusNoteEn),
+      transcriptionStatusNoteAr: clearTranscriptionStatusNote
+          ? null
+          : (transcriptionStatusNoteAr ?? this.transcriptionStatusNoteAr),
       transcriptionElapsedSec:
           transcriptionElapsedSec ?? this.transcriptionElapsedSec,
       transcriptionReport: clearTranscriptionReport
@@ -367,6 +381,7 @@ class EditorNotifier extends Notifier<EditorState> {
   Timer? _elapsedTimer;
   Timer? _autoSaveTimer;
   bool _cancelOfflineRequested = false;
+  GeminiCancellationToken? _geminiCancellationToken;
   int? _lastTextUndoBlockIndex;
   DateTime? _lastTextUndoAt;
 
@@ -744,11 +759,14 @@ class EditorNotifier extends Notifier<EditorState> {
     );
   }
 
-  void cancelOfflineTranscription() {
+  void cancelTranscription() {
     if (!state.isTranscribing) return;
     _cancelOfflineRequested = true;
-    _appendLog('Cancellation requested — stopping after current chunk...');
+    _geminiCancellationToken?.cancel();
+    _appendLog('Cancellation requested by user.');
   }
+
+  void cancelOfflineTranscription() => cancelTranscription();
 
   Future<void> runTranscriptionPipeline() async {
     final videoPath = state.videoPath;
@@ -1033,6 +1051,7 @@ class EditorNotifier extends Notifier<EditorState> {
       transcriptionStage: TranscriptionStage.extractingAudio,
       clearStageError: true,
       clearTranscriptionProgress: true,
+      clearTranscriptionStatusNote: true,
       isPreview5sResult: false,
       transcriptionReport: TranscriptionReport(
         modeLabel: useAudio ? 'Online (Highest Accuracy)' : 'Online (Fast)',
@@ -1087,15 +1106,20 @@ class EditorNotifier extends Notifier<EditorState> {
 
       List<WordToken> aiTokens = rawTokens;
       if (settings.geminiAutoFixEnabled && settings.hasGeminiKey) {
+        final cancelToken = GeminiCancellationToken();
+        _geminiCancellationToken = cancelToken;
         state = state.copyWith(
           transcriptionStage: TranscriptionStage.polishingGemini,
+          transcriptionStatusNoteEn: 'Proofreading captions with Gemini...',
+          transcriptionStatusNoteAr: 'جاري تصحيح الترجمة باستخدام Gemini...',
           transcriptionReport: state.transcriptionReport?.copyWith(
             stage2Outcome: StageOutcome.running,
           ),
         );
         _appendLog(
           'Sending ${rawTokens.length} words'
-          '${useAudio ? ' + MP3 audio' : ''} to Gemini (${settings.geminiModel})...',
+          '${useAudio ? ' + MP3 audio' : ''} to Gemini (${settings.geminiModel})'
+          '${settings.geminiAutoFallbackEnabled ? ' with auto-fallback' : ''}...',
         );
 
         final proofread = await _geminiService.proofread(
@@ -1104,25 +1128,46 @@ class EditorNotifier extends Notifier<EditorState> {
           modelId: settings.geminiModel,
           audioMp3Path: useAudio ? mp3Path : null,
           vocabularyHints: vocabHints,
+          autoFallbackEnabled: settings.geminiAutoFallbackEnabled,
+          fallbackModels: settings.geminiFallbackModels,
+          cancellationToken: cancelToken,
+          onProgress: (progress) {
+            state = state.copyWith(
+              transcriptionStatusNoteEn: progress.messageEn,
+              transcriptionStatusNoteAr: progress.messageAr,
+            );
+          },
+          onAttemptCompleted: (attempt) {
+            _appendLog(attempt.toLogLine());
+            final currentReport = state.transcriptionReport;
+            if (currentReport != null) {
+              state = state.copyWith(
+                transcriptionReport: currentReport.copyWith(
+                  geminiAttempts: [
+                    ...currentReport.geminiAttempts,
+                    attempt,
+                  ],
+                ),
+              );
+            }
+          },
         );
+        _geminiCancellationToken = null;
         aiTokens = proofread.tokens;
 
         if (proofread.retriedTextOnly) {
           _appendLog(
-            'Gemini returned HTTP 429 with audio attached — retried text-only.',
+            'Gemini adapted from inline audio to text-only tokens.',
           );
         }
 
-        if (proofread.resolvedModelId != null &&
-            proofread.resolvedModelId != settings.geminiModel) {
-          await ref
-              .read(settingsProvider.notifier)
-              .updateGeminiModel(proofread.resolvedModelId!);
+        if (proofread.applied && proofread.usedFallbackModel) {
           _appendLog(
-            'Auto-switched Gemini model to ${proofread.resolvedModelId}.',
+            'Fallback model ${proofread.resolvedModelId} succeeded '
+            '(preferred ${settings.geminiModel} preserved).',
           );
           _emitToast(
-            'Auto-switched Gemini model to ${proofread.resolvedModelId}.',
+            'تم الحصول على نتيجة تصحيح ناجحة (${proofread.resolvedModelId}).',
           );
         } else if (!proofread.applied && proofread.fallbackReason != null) {
           _appendLog(
@@ -1142,6 +1187,7 @@ class EditorNotifier extends Notifier<EditorState> {
         }
 
         state = state.copyWith(
+          clearTranscriptionStatusNote: true,
           transcriptionReport: state.transcriptionReport?.copyWith(
             stage2Engine:
                 'Gemini (${proofread.resolvedModelId ?? settings.geminiModel})',
@@ -1152,6 +1198,7 @@ class EditorNotifier extends Notifier<EditorState> {
             stage2ErrorDetail: proofread.errorDetail ?? proofread.fallbackReason,
             stage2DurationSec: proofread.durationSeconds,
             stage2FinalText: aiTokens.map((t) => t.text).join(' '),
+            geminiAttempts: proofread.attempts,
             wordDiffs: diffs,
           ),
         );

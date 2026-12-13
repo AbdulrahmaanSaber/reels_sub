@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:reels_sub/models/gemini_fallback_models.dart';
 import 'package:reels_sub/models/word_token.dart';
 
 enum StageOutcome {
@@ -43,6 +44,7 @@ class TranscriptionReport {
     this.stage2ErrorDetail,
     this.stage2DurationSec,
     this.stage2FinalText = '',
+    this.geminiAttempts = const [],
     this.wordDiffs = const [],
     this.logs = const [],
   });
@@ -62,6 +64,7 @@ class TranscriptionReport {
   final String? stage2ErrorDetail;
   final double? stage2DurationSec;
   final String stage2FinalText;
+  final List<GeminiAttemptRecord> geminiAttempts;
 
   final List<WordDiff> wordDiffs;
   final List<String> logs;
@@ -84,6 +87,7 @@ class TranscriptionReport {
     bool clearStage2ErrorDetail = false,
     double? stage2DurationSec,
     String? stage2FinalText,
+    List<GeminiAttemptRecord>? geminiAttempts,
     List<WordDiff>? wordDiffs,
     List<String>? logs,
   }) {
@@ -106,6 +110,7 @@ class TranscriptionReport {
           : (stage2ErrorDetail ?? this.stage2ErrorDetail),
       stage2DurationSec: stage2DurationSec ?? this.stage2DurationSec,
       stage2FinalText: stage2FinalText ?? this.stage2FinalText,
+      geminiAttempts: geminiAttempts ?? this.geminiAttempts,
       wordDiffs: wordDiffs ?? this.wordDiffs,
       logs: logs ?? this.logs,
     );

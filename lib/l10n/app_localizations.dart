@@ -193,6 +193,40 @@ class AppLocalizations {
   String get pipelineLogs => _t('Pipeline Logs & Diff', 'سجلات التشغيل والمقارنة');
   String get importSrt => _t('Import .SRT', 'استيراد ملف .SRT');
   String get loadDemo => _t('Load Egyptian Demo', 'تجربة نص مصري جاهز');
+
+  // Gemini Multi-Model Fallback
+  String get geminiAutoFallback => _t(
+        'Automatic Gemini Model Fallback',
+        'التبديل التلقائي لموديلات Gemini',
+      );
+  String get geminiAutoFallbackDesc => _t(
+        'Try alternative compatible Gemini models automatically if the selected model fails.',
+        'تجربة موديلات Gemini بديلة تلقائياً إذا تعذر استجابة الموديل المفضل.',
+      );
+  String get geminiFallbackOrder =>
+      _t('Fallback Models Order', 'ترتيب الموديلات البديلة');
+  String get resetDefaults => _t('Reset', 'افتراضي');
+  String get stop => _t('Stop', 'إيقاف');
+  String get geminiProgressPrimary => _t(
+        'Proofreading captions with Gemini...',
+        'جاري تصحيح الترجمة باستخدام Gemini...',
+      );
+  String get geminiProgressSwitching => _t(
+        'Primary model did not respond, trying another model...',
+        'الموديل الأساسي لم يستجب، جاري تجربة موديل آخر...',
+      );
+  String get geminiProgressAlternative => _t(
+        'Trying an alternative Gemini model...',
+        'جاري المحاولة باستخدام موديل Gemini بديل...',
+      );
+  String get geminiProgressSuccess => _t(
+        'Caption proofreading succeeded.',
+        'تم الحصول على نتيجة تصحيح ناجحة.',
+      );
+  String get geminiProgressExhausted => _t(
+        'Could not complete proofreading after trying available models.',
+        'تعذر إكمال التصحيح بعد تجربة الموديلات المتاحة.',
+      );
 }
 
 class _AppLocalizationsDelegate

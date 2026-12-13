@@ -12,6 +12,8 @@ class AppSettings {
     this.geminiApiKey = '',
     this.geminiAutoFixEnabled = true,
     this.geminiModel = SettingsService.defaultGeminiModel,
+    this.geminiAutoFallbackEnabled = true,
+    this.geminiFallbackModels = SettingsService.defaultGeminiFallbackModels,
     this.geminiSendAudio = true,
     this.offlineModelId = 'large_v3_turbo_q5',
     this.language = AppLanguage.ar,
@@ -28,6 +30,8 @@ class AppSettings {
   final String geminiApiKey;
   final bool geminiAutoFixEnabled;
   final String geminiModel;
+  final bool geminiAutoFallbackEnabled;
+  final List<String> geminiFallbackModels;
   final bool geminiSendAudio;
   final String offlineModelId;
   final AppLanguage language;
@@ -76,6 +80,8 @@ class AppSettings {
     String? geminiApiKey,
     bool? geminiAutoFixEnabled,
     String? geminiModel,
+    bool? geminiAutoFallbackEnabled,
+    List<String>? geminiFallbackModels,
     bool? geminiSendAudio,
     String? offlineModelId,
     AppLanguage? language,
@@ -92,6 +98,10 @@ class AppSettings {
       geminiApiKey: geminiApiKey ?? this.geminiApiKey,
       geminiAutoFixEnabled: geminiAutoFixEnabled ?? this.geminiAutoFixEnabled,
       geminiModel: geminiModel ?? this.geminiModel,
+      geminiAutoFallbackEnabled:
+          geminiAutoFallbackEnabled ?? this.geminiAutoFallbackEnabled,
+      geminiFallbackModels:
+          geminiFallbackModels ?? this.geminiFallbackModels,
       geminiSendAudio: geminiSendAudio ?? this.geminiSendAudio,
       offlineModelId: offlineModelId ?? this.offlineModelId,
       language: language ?? this.language,
@@ -124,6 +134,8 @@ class SettingsNotifier extends Notifier<AppSettings> {
         geminiApiKey: loaded.geminiApiKey,
         geminiAutoFixEnabled: loaded.geminiAutoFixEnabled,
         geminiModel: loaded.geminiModel,
+        geminiAutoFallbackEnabled: loaded.geminiAutoFallbackEnabled,
+        geminiFallbackModels: loaded.geminiFallbackModels,
         geminiSendAudio: loaded.geminiSendAudio,
         offlineModelId: loaded.offlineModelId,
         language: loaded.language,
@@ -145,6 +157,8 @@ class SettingsNotifier extends Notifier<AppSettings> {
     String? geminiApiKey,
     bool? geminiAutoFixEnabled,
     String? geminiModel,
+    bool? geminiAutoFallbackEnabled,
+    List<String>? geminiFallbackModels,
     bool? geminiSendAudio,
     String? offlineModelId,
     AppLanguage? language,
@@ -185,6 +199,15 @@ class SettingsNotifier extends Notifier<AppSettings> {
         lastCommercialTemplateId ?? state.lastCommercialTemplateId;
     final nextLastPreset = lastCaptionPresetId ?? state.lastCaptionPresetId;
     final nextAutoFix = geminiAutoFixEnabled ?? state.geminiAutoFixEnabled;
+    final nextAutoFallback =
+        geminiAutoFallbackEnabled ?? state.geminiAutoFallbackEnabled;
+    final nextFallbackModels = (geminiFallbackModels ?? state.geminiFallbackModels)
+        .map((m) => m.trim())
+        .where((m) => m.isNotEmpty)
+        .toList(growable: false);
+    final effectiveFallbackModels = nextFallbackModels.isEmpty
+        ? SettingsService.defaultGeminiFallbackModels
+        : nextFallbackModels;
 
     await _service.save(
       mode: effectiveMode,
@@ -193,6 +216,8 @@ class SettingsNotifier extends Notifier<AppSettings> {
       geminiApiKey: trimmedGemini,
       geminiAutoFixEnabled: nextAutoFix,
       geminiModel: trimmedModel,
+      geminiAutoFallbackEnabled: nextAutoFallback,
+      geminiFallbackModels: effectiveFallbackModels,
       geminiSendAudio: effectiveSendAudio,
       offlineModelId: nextOfflineModel,
       language: nextLanguage,
@@ -209,6 +234,8 @@ class SettingsNotifier extends Notifier<AppSettings> {
       geminiApiKey: trimmedGemini,
       geminiAutoFixEnabled: nextAutoFix,
       geminiModel: trimmedModel,
+      geminiAutoFallbackEnabled: nextAutoFallback,
+      geminiFallbackModels: effectiveFallbackModels,
       geminiSendAudio: effectiveSendAudio,
       offlineModelId: nextOfflineModel,
       language: nextLanguage,

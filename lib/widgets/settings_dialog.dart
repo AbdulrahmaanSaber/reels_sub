@@ -21,11 +21,13 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog> {
   late final TextEditingController _groqController;
   late final TextEditingController _geminiController;
   late final TextEditingController _geminiModelController;
+  late final TextEditingController _geminiFallbackController;
 
   late ProcessingPreset _processingPreset;
   late AppLanguage _language;
   late AppThemePreference _themePref;
   late bool _geminiAutoFix;
+  late bool _geminiAutoFallback;
   late String _offlineModelId;
 
   bool _obscureGroq = true;
@@ -50,7 +52,11 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog> {
     _groqController = TextEditingController(text: settings.groqApiKey);
     _geminiController = TextEditingController(text: settings.geminiApiKey);
     _geminiModelController = TextEditingController(text: settings.geminiModel);
+    _geminiFallbackController = TextEditingController(
+      text: settings.geminiFallbackModels.join(', '),
+    );
     _geminiAutoFix = settings.geminiAutoFixEnabled;
+    _geminiAutoFallback = settings.geminiAutoFallbackEnabled;
     _offlineModelId = settings.offlineModelId;
 
     if (!_fetchedModels.contains(settings.geminiModel)) {
@@ -67,6 +73,7 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog> {
     _groqController.dispose();
     _geminiController.dispose();
     _geminiModelController.dispose();
+    _geminiFallbackController.dispose();
     super.dispose();
   }
 
@@ -113,6 +120,12 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog> {
   }
 
   Future<void> _save() async {
+    final parsedFallback = _geminiFallbackController.text
+        .split(RegExp(r'[\n,]+'))
+        .map((m) => m.trim())
+        .where((m) => m.isNotEmpty)
+        .toList(growable: false);
+
     await ref.read(settingsProvider.notifier).saveSettings(
           processingPreset: _processingPreset,
           mode: _processingPreset == ProcessingPreset.offline
@@ -122,6 +135,10 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog> {
           geminiApiKey: _geminiController.text,
           geminiAutoFixEnabled: _geminiAutoFix,
           geminiModel: _geminiModelController.text,
+          geminiAutoFallbackEnabled: _geminiAutoFallback,
+          geminiFallbackModels: parsedFallback.isEmpty
+              ? SettingsService.defaultGeminiFallbackModels
+              : parsedFallback,
           geminiSendAudio:
               _processingPreset == ProcessingPreset.highestAccuracy,
           offlineModelId: _offlineModelId,
@@ -422,6 +439,45 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog> {
                       value: _geminiAutoFix,
                       onChanged: (v) => setState(() => _geminiAutoFix = v),
                     ),
+                    if (_geminiAutoFix) ...[
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(
+                          l10n.geminiAutoFallback,
+                          style: const TextStyle(fontSize: 13),
+                        ),
+                        subtitle: Text(
+                          l10n.geminiAutoFallbackDesc,
+                          style: const TextStyle(fontSize: 11),
+                        ),
+                        value: _geminiAutoFallback,
+                        onChanged: (v) =>
+                            setState(() => _geminiAutoFallback = v),
+                      ),
+                      if (_geminiAutoFallback) ...[
+                        const SizedBox(height: 6),
+                        TextField(
+                          controller: _geminiFallbackController,
+                          maxLines: 2,
+                          decoration: InputDecoration(
+                            labelText: l10n.geminiFallbackOrder,
+                            hintText: SettingsService
+                                .defaultGeminiFallbackModels
+                                .join(', '),
+                            border: const OutlineInputBorder(),
+                            isDense: true,
+                            suffixIcon: TextButton(
+                              onPressed: () {
+                                _geminiFallbackController.text = SettingsService
+                                    .defaultGeminiFallbackModels
+                                    .join(', ');
+                              },
+                              child: Text(l10n.resetDefaults),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
                   ],
                   const SizedBox(height: 8),
                   const Align(

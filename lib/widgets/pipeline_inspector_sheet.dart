@@ -79,15 +79,15 @@ class _PipelineInspectorSheet extends ConsumerWidget {
                     ),
                     if (state.isTranscribing)
                       TextButton.icon(
-                        onPressed: notifier.cancelOfflineTranscription,
+                        onPressed: notifier.cancelTranscription,
                         icon: const Icon(
                           Icons.stop_circle_outlined,
                           size: 16,
                           color: Colors.redAccent,
                         ),
-                        label: const Text(
-                          'Stop',
-                          style: TextStyle(color: Colors.redAccent),
+                        label: Text(
+                          context.l10n.stop,
+                          style: const TextStyle(color: Colors.redAccent),
                         ),
                       ),
                     IconButton(
@@ -243,6 +243,44 @@ class _ComparisonTab extends StatelessWidget {
           errorText: report.stage2ErrorDetail,
           bodyText: report.stage2FinalText,
         ),
+        if (report.geminiAttempts.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: const Color(0xFF1B1B28),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: Colors.white12),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Gemini Model Attempts (${report.geminiAttempts.length})',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 13,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                for (final att in report.geminiAttempts)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Text(
+                      att.toLogLine(),
+                      style: TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 11,
+                        color: att.validationPassed
+                            ? const Color(0xFF00E676)
+                            : Colors.amberAccent,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
         const SizedBox(height: 12),
         Container(
           padding: const EdgeInsets.all(12),

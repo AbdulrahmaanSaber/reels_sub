@@ -536,7 +536,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                                       const SizedBox(width: 8),
                                       Expanded(
                                         child: Text(
-                                          '${state.transcriptionStage.label(isArabic: l10n.isArabic)}'
+                                          '${(l10n.isArabic ? state.transcriptionStatusNoteAr : state.transcriptionStatusNoteEn) ?? state.transcriptionStage.label(isArabic: l10n.isArabic)}'
                                           '${state.transcriptionProgress != null ? ' ${(state.transcriptionProgress! * 100).round()}%' : ''}'
                                           ' • ${_fmtElapsedSec(state.transcriptionElapsedSec)}',
                                           maxLines: 1,
@@ -548,26 +548,24 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                                           ),
                                         ),
                                       ),
-                                      if (settings.isOffline)
-                                        TextButton(
-                                          style: TextButton.styleFrom(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 6,
-                                            ),
-                                            minimumSize: const Size(0, 24),
-                                            tapTargetSize: MaterialTapTargetSize
-                                                .shrinkWrap,
+                                      TextButton(
+                                        style: TextButton.styleFrom(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 6,
                                           ),
-                                          onPressed: notifier
-                                              .cancelOfflineTranscription,
-                                          child: const Text(
-                                            'Stop',
-                                            style: TextStyle(
-                                              fontSize: 11.5,
-                                              color: Colors.redAccent,
-                                            ),
+                                          minimumSize: const Size(0, 24),
+                                          tapTargetSize: MaterialTapTargetSize
+                                              .shrinkWrap,
+                                        ),
+                                        onPressed: notifier.cancelTranscription,
+                                        child: Text(
+                                          l10n.stop,
+                                          style: const TextStyle(
+                                            fontSize: 11.5,
+                                            color: Colors.redAccent,
                                           ),
                                         ),
+                                      ),
                                     ],
                                   ),
                                 ),

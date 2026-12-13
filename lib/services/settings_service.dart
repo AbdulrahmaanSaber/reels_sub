@@ -73,6 +73,8 @@ class SettingsService {
   static const String _keyGeminiApiKey = 'gemini_api_key';
   static const String _keyGeminiAutoFix = 'gemini_auto_fix_enabled';
   static const String _keyGeminiModel = 'gemini_model';
+  static const String _keyGeminiAutoFallback = 'gemini_auto_fallback_enabled';
+  static const String _keyGeminiFallbackModels = 'gemini_fallback_models';
   static const String _keyGeminiSendAudio = 'gemini_send_audio';
   static const String _keyOfflineModel = 'offline_whisper_model';
   static const String _keyLanguage = 'app_language_v2';
@@ -83,6 +85,14 @@ class SettingsService {
   static const String _keyLastCaptionPreset = 'last_caption_preset_v2';
 
   static const String defaultGeminiModel = 'gemini-3.5-flash-lite';
+
+  static const List<String> defaultGeminiFallbackModels = [
+    'gemini-3.5-flash-lite',
+    'gemini-3.6-flash',
+    'gemini-3.5-flash',
+    'gemini-3.1-flash-lite',
+    'gemini-flash-lite-latest',
+  ];
 
   static const Set<String> _retiredGeminiModels = {
     'gemini-2.5-flash',
@@ -97,6 +107,8 @@ class SettingsService {
         String geminiApiKey,
         bool geminiAutoFixEnabled,
         String geminiModel,
+        bool geminiAutoFallbackEnabled,
+        List<String> geminiFallbackModels,
         bool geminiSendAudio,
         String offlineModelId,
         AppLanguage language,
@@ -124,6 +136,12 @@ class SettingsService {
                 ? ProcessingPreset.highestAccuracy
                 : ProcessingPreset.fast));
 
+    final storedFallbackList = prefs.getStringList(_keyGeminiFallbackModels);
+    final sanitizedFallback = (storedFallbackList ?? defaultGeminiFallbackModels)
+        .map((m) => m.trim())
+        .where((m) => m.isNotEmpty && !_retiredGeminiModels.contains(m))
+        .toList(growable: false);
+
     return (
       mode: mode,
       processingPreset: processingPreset,
@@ -131,6 +149,10 @@ class SettingsService {
       geminiApiKey: prefs.getString(_keyGeminiApiKey) ?? '',
       geminiAutoFixEnabled: prefs.getBool(_keyGeminiAutoFix) ?? true,
       geminiModel: safeModel,
+      geminiAutoFallbackEnabled: prefs.getBool(_keyGeminiAutoFallback) ?? true,
+      geminiFallbackModels: sanitizedFallback.isEmpty
+          ? defaultGeminiFallbackModels
+          : sanitizedFallback,
       geminiSendAudio: sendAudio,
       offlineModelId: prefs.getString(_keyOfflineModel) ??
           OfflineWhisperModel.largeV3TurboQ5.id,
@@ -149,6 +171,8 @@ class SettingsService {
     required String geminiApiKey,
     required bool geminiAutoFixEnabled,
     required String geminiModel,
+    bool geminiAutoFallbackEnabled = true,
+    List<String> geminiFallbackModels = defaultGeminiFallbackModels,
     required bool geminiSendAudio,
     required String offlineModelId,
     required AppLanguage language,
@@ -167,6 +191,15 @@ class SettingsService {
     await prefs.setString(
       _keyGeminiModel,
       trimmedModel.isEmpty ? defaultGeminiModel : trimmedModel,
+    );
+    await prefs.setBool(_keyGeminiAutoFallback, geminiAutoFallbackEnabled);
+    final cleanFallback = geminiFallbackModels
+        .map((m) => m.trim())
+        .where((m) => m.isNotEmpty)
+        .toList(growable: false);
+    await prefs.setStringList(
+      _keyGeminiFallbackModels,
+      cleanFallback.isEmpty ? defaultGeminiFallbackModels : cleanFallback,
     );
     await prefs.setBool(_keyGeminiSendAudio, geminiSendAudio);
     await prefs.setString(_keyOfflineModel, offlineModelId);
